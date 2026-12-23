@@ -101,6 +101,24 @@ export function RsvpFormClient(p: Props) {
         )}
       </fieldset>
 
+      {/* Feedback Sabine (december): first who is coming, then who is not. */}
+      {coming && (
+        <div>
+          <label className="label" htmlFor="partyCount">Aantal personen{absent > 0 ? " dat wel komt" : ""} (inclusief jijzelf)<Req /></label>
+          <input
+            id="partyCount"
+            name="partyCount"
+            type="number"
+            min={1}
+            max={12}
+            required
+            value={count}
+            onChange={(e) => setCount(Math.max(1, Math.min(12, Number(e.target.value) || 1)))}
+            className="input w-28"
+          />
+        </div>
+      )}
+
       {attending && (
         <fieldset className="space-y-3">
           <legend className="label">{coming ? "Komt er iemand van jullie uitnodiging niet?" : "Meld je ook anderen af?"}</legend>
@@ -130,20 +148,6 @@ export function RsvpFormClient(p: Props) {
 
       {coming && (
         <>
-          <div>
-            <label className="label" htmlFor="partyCount">Aantal personen{absent > 0 ? " dat wel komt" : ""} (inclusief jijzelf)<Req /></label>
-            <input
-              id="partyCount"
-              name="partyCount"
-              type="number"
-              min={1}
-              max={12}
-              required
-              value={count}
-              onChange={(e) => setCount(Math.max(1, Math.min(12, Number(e.target.value) || 1)))}
-              className="input w-28"
-            />
-          </div>
           {p.askDiet && (
             <div>
               <label className="label" htmlFor="diet">Jouw dieetwensen en allergieën</label>
