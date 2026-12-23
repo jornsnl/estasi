@@ -1,17 +1,8 @@
 import type { Metadata } from "next";
-import { Cormorant_Garamond, Inter, Playfair_Display } from "next/font/google";
 import { metadataIcons } from "@/lib/brand-logo-urls";
+// Inter, Cormorant Garamond and Playfair Display (the heading font of Your Wedding Space, see .ws-theme).
+import "./fonts.css";
 import "./globals.css";
-
-// Playfair Display is the heading font of Your Wedding Space (its own house style, see .ws-theme).
-const playfair = Playfair_Display({ subsets: ["latin"], weight: ["500", "600"], variable: "--font-playfair", display: "swap" });
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
-const cormorant = Cormorant_Garamond({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  variable: "--font-cormorant",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: { default: "Future Weddings Academy", template: "%s · Future Weddings Academy" },
@@ -23,7 +14,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="nl" className={`${inter.variable} ${cormorant.variable} ${playfair.variable}`}>
+    <html lang="nl">
       <body>{children}</body>
     </html>
   );
