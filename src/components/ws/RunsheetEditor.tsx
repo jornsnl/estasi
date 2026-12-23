@@ -9,6 +9,8 @@ import { isRowSource, SOURCE_LABEL } from "@/lib/ws/runsheet-pure";
 export interface EditorRow {
   id: string;
   at_time: string;
+  /** After midnight: the time is on the day after the wedding. */
+  next_day: boolean;
   people: string[];
   what: string;
   info: string;
@@ -256,15 +258,23 @@ function Row(props: {
     dirty.current = true;
     setDraft((d) => ({ ...d, ...patch }));
   };
+  const save = (d: EditorRow) => {
+    dirty.current = false;
+    props.onSave(
+      { at_time: d.at_time, next_day: d.next_day, what: d.what, info: d.info, location: d.location, rain_location: d.rain_location, people: d.people },
+      newColors,
+    );
+  };
   // Saved when focus leaves the row, so one row is one save.
   const onBlur = (e: React.FocusEvent<HTMLDivElement>) => {
     if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-    if (!dirty.current) return;
-    dirty.current = false;
-    props.onSave(
-      { at_time: draft.at_time, what: draft.what, info: draft.info, location: draft.location, rain_location: draft.rain_location, people: draft.people },
-      newColors,
-    );
+    if (dirty.current) save(draft);
+  };
+  // Saved at once: the row moves to its place and is no longer red.
+  const toggleNextDay = (next_day: boolean) => {
+    const d = { ...draft, next_day };
+    setDraft(d);
+    save(d);
   };
   const text = (field: Field, label: string) =>
     source && field === "what" ? (
@@ -337,6 +347,17 @@ function Row(props: {
           <div key={field} className={`flex flex-col ${cell(kind, field)}`}>
             {field !== "at_time" && field !== "what" && <MobileLabel>{label}</MobileLabel>}
             {text(field, label)}
+            {/* Feedback Sabine: 00:30 was seen as the morning and stayed red; now she says it is the day after. */}
+            {field === "at_time" && (editable ? (draft.at_time.trim() || draft.next_day) : row.next_day) && (
+              editable ? (
+                <label className="mt-0.5 flex items-start gap-1 text-[10px] leading-tight text-muted">
+                  <input type="checkbox" checked={draft.next_day} onChange={(e) => toggleNextDay(e.target.checked)} className="mt-px h-3 w-3 shrink-0 accent-[#6B1E2E]" />
+                  Volgende dag
+                </label>
+              ) : (
+                <span className="px-2 text-[10px] text-muted">volgende dag</span>
+              )
+            )}
           </div>
         ),
       )}

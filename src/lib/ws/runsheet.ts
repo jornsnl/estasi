@@ -1,7 +1,7 @@
 import "server-only";
 import { query, tx } from "./db";
 import { mealsFor } from "./meals";
-import { timeKey } from "./pure";
+import { rowTimeKey, timeKey } from "./pure";
 import { findDuplicates, mealRows, placeByTime, planSync, supplierRows, type DerivedRow } from "./runsheet-pure";
 import { suppliersFor } from "./suppliers";
 
@@ -18,6 +18,8 @@ export interface RunsheetRow {
   id: string;
   tab_id: string;
   at_time: string;
+  /** The time is after midnight, on the day after the wedding (feedback Sabine, december). */
+  next_day: boolean;
   who: string;
   people: string[];
   what: string;
@@ -71,7 +73,7 @@ export const peopleFor = (coupleId: string) =>
   query<Person>("select id, name, color from couple_people where couple_id = $1 order by position, name", [coupleId]);
 
 /** Only for printing old data: a time line in time order. */
-export const sortSchedule = (rows: RunsheetRow[]) => [...rows].sort((a, b) => timeKey(a.at_time) - timeKey(b.at_time) || a.position - b.position);
+export const sortSchedule = (rows: RunsheetRow[]) => [...rows].sort((a, b) => rowTimeKey(a) - rowTimeKey(b) || a.position - b.position);
 
 /** The "Leveranciers" tab is filled from "Jullie leveranciers": entered once, shown here. */
 export async function supplierContacts(coupleId: string) {
@@ -114,7 +116,12 @@ export async function syncDerivedRows(coupleId: string): Promise<{ id: string; l
   if (plan.insert.length || plan.update.length || plan.remove.length || plan.place.length) {
     await tx(async (db) => {
       if (plan.remove.length) await query("delete from runsheet_rows where couple_id = $1 and id = any($2::uuid[])", [coupleId, plan.remove], db);
-      for (const u of plan.update) await query("update runsheet_rows set at_time = $2, what = $3 where id = $1", [u.id, u.at_time, u.what], db);
+      for (const u of plan.update) await query(
+          // "Volgende dag" stays only while the time is still in the small hours: 22:00 is not the day after.
+          "update runsheet_rows set at_time = $2, what = $3, next_day = next_day and $4 where id = $1",
+          [u.id, u.at_time, u.what, timeKey(u.at_time) < 6 * 60],
+          db,
+        );
       for (const d of plan.insert) {
         // The unique index keeps it single when two syncs run at the same time.
         await query(
@@ -125,8 +132,8 @@ export async function syncDerivedRows(coupleId: string): Promise<{ id: string; l
           db,
         );
       }
-      const rows = await query<{ id: string; at_time: string; source: string | null; source_id: string | null }>(
-        "select id, at_time, source, source_id from runsheet_rows where tab_id = $1 order by position, created_at for update",
+      const rows = await query<{ id: string; at_time: string; next_day: boolean; source: string | null; source_id: string | null }>(
+        "select id, at_time, next_day, source, source_id from runsheet_rows where tab_id = $1 order by position, created_at for update",
         [tab.id],
         db,
       );

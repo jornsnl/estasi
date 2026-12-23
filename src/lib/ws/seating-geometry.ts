@@ -9,13 +9,16 @@ export const SEAT = { w: 84, h: 28 };
 
 export interface TableShape {
   id: string;
-  shape: "round" | "square" | "long";
+  /** chair: a loose chair without a table (feedback Sabine, december). */
+  shape: "round" | "square" | "long" | "chair";
   x: number;
   y: number;
   rotation: number;
   seats: number;
   long_sides: "both" | "one";
   head_seats: boolean;
+  /** Which heads of a long table have a chair, when head_seats is on; left = top for a turned table. */
+  head_side?: "both" | "left" | "right";
 }
 
 export interface SeatSpot {
@@ -26,8 +29,18 @@ export interface SeatSpot {
   side?: "left" | "right";
 }
 
+type Head = "left" | "right";
+
+/** The heads of a long table that have a chair, in the order of their numbers (after the chairs along the sides). */
+export function tableHeads(t: Pick<TableShape, "shape" | "seats" | "head_seats" | "head_side">): Head[] {
+  if (t.shape !== "long" || !t.head_seats) return [];
+  const heads: Head[] = t.head_side === "left" ? ["left"] : t.head_side === "right" ? ["right"] : ["left", "right"];
+  return heads.slice(0, t.seats);
+}
+
 /** Size of the table top on the canvas (before rotation). */
-export function tableSize(t: Pick<TableShape, "shape" | "seats" | "long_sides" | "head_seats">): { w: number; h: number } {
+export function tableSize(t: Pick<TableShape, "shape" | "seats" | "long_sides" | "head_seats" | "head_side">): { w: number; h: number } {
+  if (t.shape === "chair") return { ...SEAT };
   if (t.shape === "round") {
     const d = Math.max(70, t.seats * 13);
     return { w: d, h: d };
@@ -36,7 +49,7 @@ export function tableSize(t: Pick<TableShape, "shape" | "seats" | "long_sides" |
     const s = Math.max(70, Math.ceil(t.seats / 4) * 40);
     return { w: s, h: s };
   }
-  const heads = t.head_seats ? Math.min(2, t.seats) : 0;
+  const heads = tableHeads(t).length;
   const perSide = Math.ceil((t.seats - heads) / (t.long_sides === "both" ? 2 : 1));
   return { w: Math.max(100, perSide * (SEAT.w + 6)), h: 46 };
 }
@@ -47,7 +60,9 @@ export function tableSeats(t: TableShape): SeatSpot[] {
   const cy = (t.y / 100) * CANVAS.h;
   const { w, h } = tableSize(t);
   const spots: { dx: number; dy: number }[] = [];
-  if (t.shape === "round") {
+  if (t.shape === "chair") {
+    spots.push({ dx: 0, dy: 0 });
+  } else if (t.shape === "round") {
     const r = w / 2 + 20;
     for (let i = 0; i < t.seats; i++) {
       const a = -Math.PI / 2 + (i / t.seats) * Math.PI * 2;
@@ -68,18 +83,55 @@ export function tableSeats(t: TableShape): SeatSpot[] {
       left -= n;
     }
   } else {
-    const heads = t.head_seats ? Math.min(2, t.seats) : 0;
-    const rest = t.seats - heads;
-    const both = t.long_sides === "both";
-    const top = both ? Math.ceil(rest / 2) : rest;
-    const bottom = rest - top;
+    const { top, bottom, heads } = longSides(t);
     for (let i = 0; i < top; i++) spots.push({ dx: -w / 2 + ((i + 0.5) / top) * w, dy: -h / 2 - 16 });
     for (let i = 0; i < bottom; i++) spots.push({ dx: -w / 2 + ((i + 0.5) / bottom) * w, dy: h / 2 + 16 });
-    if (heads >= 1) spots.push({ dx: -w / 2 - SEAT.w / 2 - 6, dy: 0 });
-    if (heads >= 2) spots.push({ dx: w / 2 + SEAT.w / 2 + 6, dy: 0 });
+    for (const head of heads) spots.push({ dx: (head === "left" ? -1 : 1) * (w / 2 + SEAT.w / 2 + 6), dy: 0 });
   }
   const turned = t.rotation === 90;
   return spots.map((s, i) => ({ key: `t:${t.id}:${i}`, x: cx + (turned ? -s.dy : s.dx), y: cy + (turned ? s.dx : s.dy) }));
+}
+
+/** A long table: chairs along the top, along the bottom, and at the heads. */
+function longSides(t: Pick<TableShape, "shape" | "seats" | "long_sides" | "head_seats" | "head_side">) {
+  const heads = tableHeads(t);
+  const rest = t.seats - heads.length;
+  const top = t.long_sides === "both" ? Math.ceil(rest / 2) : rest;
+  return { top, bottom: rest - top, heads };
+}
+
+/**
+ * Other heads on a long table: who sat at a head that stays keeps it, everyone
+ * along the sides keeps their place where it still exists, and the rest moves to
+ * the first free chairs. The number of chairs is the same, so nobody is lost.
+ * Gives the new chair number for every taken one.
+ */
+export function headChange(before: TableShape, after: TableShape, taken: number[]): Map<number, number> {
+  const from = longSides(before);
+  const to = longSides(after);
+  const next = new Map<number, number>();
+  const used = new Set<number>();
+  const waiting: number[] = [];
+  for (const n of [...taken].filter((i) => i >= 0 && i < before.seats).sort((a, b) => a - b)) {
+    const bottom = n - from.top;
+    const head = from.heads[bottom - from.bottom];
+    let place = -1;
+    if (n < from.top) place = n < to.top ? n : -1;
+    else if (bottom < from.bottom) place = bottom < to.bottom ? to.top + bottom : -1;
+    else if (to.heads.includes(head)) place = to.top + to.bottom + to.heads.indexOf(head);
+    if (place < 0) waiting.push(n);
+    else {
+      next.set(n, place);
+      used.add(place);
+    }
+  }
+  for (const n of waiting) {
+    const free = Array.from({ length: after.seats }, (_, i) => i).find((i) => !used.has(i));
+    if (free === undefined) break;
+    next.set(n, free);
+    used.add(free);
+  }
+  return next;
 }
 
 /** Chairs in one ceremony row, on each side of the aisle. */

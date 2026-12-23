@@ -1,14 +1,11 @@
 import "server-only";
 import type { EmailOtpType } from "@supabase/supabase-js";
-import type { User } from "@/lib/data";
-import { isActivated } from "@/lib/domain/account";
-import { appUrl } from "@/lib/supabase/config";
 import { adminClient, authClient } from "@/lib/supabase/server";
 
 /**
- * Account flows on Supabase Auth. Supabase sends the e-mails (invite and
- * password reset) through the SMTP server set in the Supabase dashboard.
- * The e-mail templates link to /auth/bevestigen with a token hash (see README),
+ * Account flows on Supabase Auth. The links in the invite and reset e-mails are
+ * made by Supabase (src/lib/ws/logins.ts) and mailed by the app itself.
+ * They lead to /auth/bevestigen with a token hash (see README),
  * so the link is checked on our server and no token ever sits in our tables.
  */
 
@@ -26,19 +23,17 @@ export async function signInWithPassword(email: string, password: string): Promi
   return data.user.id;
 }
 
-/** Errors are swallowed on purpose: the answer must not reveal whether an address exists. */
-export async function sendPasswordReset(email: string) {
-  const { error } = await adminClient().auth.resetPasswordForEmail(email, { redirectTo: `${appUrl()}${CONFIRM_PATH}` });
-  if (error) console.warn(`[wachtwoord herstellen] Supabase: ${error.message}`);
-}
-
-/** Creates the Supabase account and e-mails the invitation. Returns the new user id. */
-export async function inviteAccount(email: string, name: string): Promise<string> {
-  const { data, error } = await adminClient().auth.admin.inviteUserByEmail(email, {
-    data: { name },
-    redirectTo: `${appUrl()}${CONFIRM_PATH}`,
-  });
-  if (error || !data.user) throw new Error(`Uitnodiging versturen mislukt: ${error?.message ?? "onbekende fout"}`);
+/**
+ * Creates the Supabase account without sending anything: the invitation is our
+ * own mail (src/lib/academy-accounts.ts). Returns the new user id.
+ */
+export async function createInvitedAccount(email: string, name: string): Promise<string> {
+  const { data, error } = await adminClient().auth.admin.createUser({ email, email_confirm: false, user_metadata: { name } });
+  if (error || !data.user) {
+    console.warn(`[cursist uitnodigen] Supabase: ${error?.code ?? ""} ${error?.message ?? "geen gebruiker"}`);
+    if (error?.code === "email_exists" || error?.code === "user_already_exists") throw new AccountError("Er bestaat in Supabase al een account met dit e-mailadres.");
+    throw new AccountError("Het account aanmaken is niet gelukt. Controleer het e-mailadres en probeer het opnieuw.");
+  }
   return data.user.id;
 }
 
@@ -64,23 +59,6 @@ export class AccountError extends Error {}
 /** Rolls back a Supabase account when saving the student failed halfway. */
 export async function deleteAccount(userId: string) {
   await adminClient().auth.admin.deleteUser(userId);
-}
-
-/**
- * Sends a new invitation, or a password reset link once the account was used.
- * An invited user who opened the link but never chose a password can no longer
- * be invited again, so that case falls back to a reset link as well.
- */
-export async function resendAccess(user: User): Promise<"invite" | "reset"> {
-  if (!isActivated(user)) {
-    const { error } = await adminClient().auth.admin.inviteUserByEmail(user.email, {
-      redirectTo: `${appUrl()}${CONFIRM_PATH}`,
-    });
-    if (!error) return "invite";
-  }
-  const { error } = await adminClient().auth.resetPasswordForEmail(user.email, { redirectTo: `${appUrl()}${CONFIRM_PATH}` });
-  if (error) throw new Error(`Versturen mislukt: ${error.message}`);
-  return "reset";
 }
 
 const LINK_TYPES: EmailOtpType[] = ["invite", "recovery"];

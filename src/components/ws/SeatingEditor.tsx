@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { addObject, addTable, moveItem, placeBlock, setSeat, updateObject, updateRows, updateTable } from "@/app/actions/ws-seating";
+import { addObject, addTable, moveItem, placeBlock, placePerson, setSeat, updateObject, updateRows, updateTable } from "@/app/actions/ws-seating";
 import { matchSeatName } from "@/lib/ws/pure";
 import { CANVAS, ceremonyFront, ceremonyRows, ceremonySeats, evenRows, MAX_ROWS, MAX_SIDE, rowChange, SEAT, tableSeats, tableSize, type RowSeats, type SeatSpot } from "@/lib/ws/seating-geometry";
 import { applyMove, moveMessage, OBJECT_KINDS, objectLabel, planMove, type MoveSource, type MoveTarget, type ObjectKind } from "@/lib/ws/seating-moves";
@@ -27,8 +27,8 @@ const objectIcon = (kind: ObjectKind) => (kind === "music" ? "♪" : isCeremonyE
  * groups are dragged (or chosen) onto chairs; names can also be typed for
  * people who have not filled in the RSVP. Guests and objects (styling,
  * ceremony elements) are moved or swapped by dragging (mouse or finger) or by
- * clicking one place and then another; Escape cancels. Sabine also places and
- * shapes the tables and the ceremony rows.
+ * clicking one place and then another; Escape cancels. At dinner a guest dropped
+ * on an empty spot gets a loose chair there. Sabine also places and shapes the tables and the ceremony rows.
  */
 export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = false }: { coupleId: string; initial: SeatingState; canEditLayout: boolean; readOnly?: boolean }) {
   const [state, setState] = useState(initial);
@@ -91,6 +91,9 @@ export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = fal
     () => (dinner ? state.tables.flatMap((t) => tableSeats(t).map((s) => ({ ...s, table: t.id }))) : ceremonySeats(layout)),
     [dinner, state.tables, layout],
   );
+  /** Loose chairs: a "table" with one chair and no table top. */
+  const looseChairs = useMemo(() => new Map(state.tables.filter((t) => t.shape === "chair").map((t) => [`t:${t.id}:0`, t])), [state.tables]);
+  const realTables = state.tables.filter((t) => t.shape !== "chair");
   const spotOf = useMemo(() => new Map(spots.map((s) => [s.key, s])), [spots]);
   const seatOf = useMemo(() => new Map(state.seats.map((s) => [s.seat_key, s])), [state.seats]);
   const blockOf = useMemo(() => new Map(state.blocks.map((b) => [b.id, b])), [state.blocks]);
@@ -158,6 +161,18 @@ export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = fal
     return s ? { x: (s.x / CANVAS.w) * 100, y: (s.y / CANVAS.h) * 100 } : { x: 50, y: 50 };
   };
 
+  // "+ Losse stoel": the new chair is selected at once, so the guest can be chosen.
+  const addChair = () =>
+    start(async () => {
+      const r = await addTable(coupleId, layout.id, "chair");
+      if (!r.ok) return setError(r.error);
+      const added = r.state.tables.find((t) => t.shape === "chair" && !looseChairs.has(`t:${t.id}:0`));
+      setState(r.state);
+      setError("");
+      setSelectedTable(null);
+      if (added) setPicked({ seat: `t:${added.id}:0` });
+    });
+
   // Guests and styling from the list on the right (mouse).
   const drop = (e: React.DragEvent, seatKey?: string) => {
     e.preventDefault();
@@ -165,6 +180,12 @@ export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = fal
     if (!raw || readOnly) return;
     const d = JSON.parse(raw) as ListDrag;
     if (d.kind === "guest" && seatKey) run(setSeat(coupleId, layout.id, seatKey, { guestId: d.id }));
+    // Feedback Sabine (december): next to the chairs = on a chair of their own.
+    if (d.kind === "guest" && !seatKey && dinner) {
+      if ((e.target as HTMLElement).closest("[data-table]")) return setError("Laat de gast los op een stoel, of op een lege plek voor een losse stoel.");
+      const p = toCanvas(e.clientX, e.clientY);
+      run(placePerson(coupleId, layout.id, { guestId: d.id }, p.x, p.y));
+    }
     if (d.kind === "block") {
       const p = toCanvas(e.clientX, e.clientY);
       run(placeBlock(coupleId, layout.id, d.id, p.x, p.y));
@@ -215,7 +236,20 @@ export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = fal
     const inside = under.includes(outer.current!);
     const to: MoveTarget | null = seatEl ? { seat: seatEl.dataset.seat! } : objectEl ? { object: objectEl.dataset.object! } : inside ? { point: { x: ghost.x, y: ghost.y } } : null;
     setPicked(null);
-    // A guest let go next to the chairs simply stays where they were.
+    if (dinner && to && "point" in to && "seat" in d.src && occupant(d.src.seat)?.type === "person") {
+      const chair = looseChairs.get(d.src.seat);
+      const { x, y } = to.point;
+      if (chair) {
+        // Already on a loose chair: the chair itself moves.
+        setState((s) => ({ ...s, tables: s.tables.map((t) => (t.id === chair.id ? { ...t, x, y } : t)) }));
+        run(updateTable(coupleId, chair.id, { x, y }));
+      } else if (!under.some((el) => el instanceof HTMLElement && el.dataset.table)) {
+        setToast(`${labelOf(d.src)} staat op een losse stoel`);
+        run(placePerson(coupleId, layout.id, { seat: d.src.seat }, x, y));
+      }
+      return;
+    }
+    // At the ceremony a guest let go next to the chairs simply stays where they were.
     if (!to || ("point" in to && "seat" in d.src && occupant(d.src.seat)?.type !== "object")) return;
     doMove(d.src, to);
   };
@@ -330,7 +364,7 @@ export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = fal
               )}
 
               {dinner &&
-                state.tables.map((t) => {
+                realTables.map((t) => {
                   const moving = ghost && "table" in ghost.src && ghost.src.table === t.id;
                   const pos = moving ? { x: ghost.x, y: ghost.y } : t;
                   const size = tableSize(t);
@@ -339,6 +373,7 @@ export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = fal
                   return (
                     <div
                       key={t.id}
+                      data-table={t.id}
                       onPointerDown={startDrag({ table: t.id }, t)}
                       onClick={(e) => { e.stopPropagation(); if (canEditLayout && !readOnly && !justDragged.current) { setSelectedTable(t.id); setPicked(null); } }}
                       className={`absolute flex flex-col items-center justify-center border-2 bg-[#efe7d6] text-center select-none ${t.shape === "round" ? "rounded-full" : "rounded-lg"} ${selectedTable === t.id ? "border-bordeaux" : "border-[#d8cbb0]"} ${canEditLayout && !readOnly ? "cursor-move touch-none" : ""}`}
@@ -366,7 +401,7 @@ export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = fal
                 const isPicked = pickedSeat === s.key;
                 const dragging = ghost && "seat" in ghost.src && ghost.src.seat === s.key;
                 const title = !o
-                  ? "Lege stoel"
+                  ? looseChairs.has(s.key) ? "Losse stoel, nog leeg" : "Lege stoel"
                   : o.type === "object"
                     ? o.label
                     : `${o.label}${o.state === "declined" ? " (afgemeld)" : o.state !== "guest" ? " (nog niet aangemeld)" : ""}${o.partial ? `, ${o.partial}` : ""}`;
@@ -375,13 +410,13 @@ export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = fal
                     <button
                       type="button"
                       data-seat={s.key}
-                      onPointerDown={o ? startDrag({ seat: s.key }) : undefined}
+                      onPointerDown={o ? startDrag({ seat: s.key }) : looseChairs.has(s.key) ? startDrag({ table: s.table! }, looseChairs.get(s.key)) : undefined}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={(e) => { e.stopPropagation(); drop(e, s.key); }}
                       onClick={(e) => { e.stopPropagation(); clickPlace({ seat: s.key }); }}
                       title={title}
                       aria-pressed={isPicked}
-                      className={`flex h-full w-full items-center justify-center gap-0.5 overflow-hidden rounded-md border px-1 text-[12px] leading-none whitespace-nowrap select-none ${tone} ${isPicked ? "ring-2 ring-bordeaux" : ""} ${dragging ? "opacity-40" : ""} ${o && !readOnly ? "cursor-grab touch-none" : ""}`}
+                      className={`flex h-full w-full items-center justify-center gap-0.5 overflow-hidden rounded-md border px-1 text-[12px] leading-none whitespace-nowrap select-none ${tone} ${isPicked ? "ring-2 ring-bordeaux" : ""} ${dragging ? "opacity-40" : ""} ${(o || looseChairs.has(s.key)) && !readOnly ? "cursor-grab touch-none" : ""}`}
                     >
                       {o ? (o.type === "object" ? renderObject(o.block, true) : <span className="truncate">{o.label}{o.partial ? " ◐" : ""}</span>) : "+"}
                     </button>
@@ -454,6 +489,7 @@ export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = fal
               occupant={seatOccupant}
               candidates={unplaced}
               dinner={dinner}
+              onRemoveChair={looseChairs.has(pickedSeat) ? () => { setPicked(null); run(updateTable(coupleId, looseChairs.get(pickedSeat)!.id, { remove: true })); } : undefined}
               onPick={(guestId) => { run(setSeat(coupleId, layout.id, pickedSeat, { guestId })); setPicked(null); }}
               onName={(name) => { run(setSeat(coupleId, layout.id, pickedSeat, { name })); setPicked(null); }}
               onClear={() => { run(setSeat(coupleId, layout.id, pickedSeat, {})); setPicked(null); }}
@@ -478,13 +514,14 @@ export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = fal
                     <button type="button" onClick={() => run(addTable(coupleId, layout.id, "round"))} className="btn-secondary py-1.5 text-xs">+ Ronde tafel</button>
                     <button type="button" onClick={() => run(addTable(coupleId, layout.id, "square"))} className="btn-secondary py-1.5 text-xs">+ Vierkante tafel</button>
                     <button type="button" onClick={() => run(addTable(coupleId, layout.id, "long"))} className="btn-secondary py-1.5 text-xs">+ Lange tafel</button>
+                    <button type="button" onClick={addChair} className="btn-secondary py-1.5 text-xs">+ Losse stoel</button>
                   </>
                 )}
               </div>
               {canEditLayout && dinner && table && <TablePanel key={table.id} table={table} onChange={(c) => run(updateTable(coupleId, table.id, c))} onDone={() => setSelectedTable(null)} />}
               <AddObject
                 dinner={dinner}
-                tables={state.tables}
+                tables={realTables}
                 emptySeat={pickedSeat && !seatOccupant ? pickedSeat : null}
                 onAdd={(kind, name, where) => {
                   const n = state.blocks.length;
@@ -516,7 +553,7 @@ export function SeatingEditor({ coupleId, initial, canEditLayout, readOnly = fal
           <aside className="no-print space-y-4">
             <div className="card p-3">
               <h3 className="font-serif text-base font-semibold">Te plaatsen ({unplaced.length})</h3>
-              <p className="mb-2 text-xs text-muted">Sleep een gast naar een stoel, of tik op een stoel en kies.</p>
+              <p className="mb-2 text-xs text-muted">Sleep een gast naar een stoel, of tik op een stoel en kies.{dinner ? " Op een lege plek krijgt de gast een losse stoel." : ""}</p>
               <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Zoeken…" aria-label="Zoek een gast" className="input mb-2 py-1 text-sm" />
               <ul className="max-h-96 space-y-1 overflow-y-auto">
                 {unplaced.map((g) => (
@@ -573,6 +610,7 @@ function SeatPanel({
   occupant,
   candidates,
   dinner,
+  onRemoveChair,
   onPick,
   onName,
   onClear,
@@ -581,6 +619,8 @@ function SeatPanel({
   occupant: Occupant | null;
   candidates: SeatingState["candidates"];
   dinner: boolean;
+  /** A loose chair can be taken away. */
+  onRemoveChair?: () => void;
   onPick: (guestId: string) => void;
   onName: (name: string) => void;
   onClear: () => void;
@@ -617,6 +657,9 @@ function SeatPanel({
         <button type="button" onClick={onClear} className="btn-ghost py-1 text-xs text-bordeaux">
           {o.label} van deze plek halen
         </button>
+      )}
+      {onRemoveChair && (
+        <button type="button" onClick={onRemoveChair} className="btn-ghost py-1 text-xs text-bordeaux">Stoel verwijderen</button>
       )}
     </div>
   );
@@ -797,7 +840,15 @@ function TablePanel({
               <option value="one">Eén kant</option>
             </select>
           </label>
-          <label className="flex items-center gap-1 pb-1.5 text-xs"><input type="checkbox" defaultChecked={table.head_seats} onChange={(e) => onChange({ head_seats: e.target.checked })} className="accent-[#6B1E2E]" /> Kopse kanten</label>
+          {/* Feedback Sabine (december): one head can have a chair without the other. A turned table has its heads above and below. */}
+          <label className="text-xs">Kop van de tafel
+            <select value={table.head_seats ? table.head_side : "none"} onChange={(e) => onChange({ heads: e.target.value as "none" })} className="input mt-0.5 py-1">
+              <option value="none">Niemand</option>
+              <option value="both">Beide kanten</option>
+              <option value="left">{table.rotation === 90 ? "Alleen boven" : "Alleen links"}</option>
+              <option value="right">{table.rotation === 90 ? "Alleen onder" : "Alleen rechts"}</option>
+            </select>
+          </label>
         </>
       )}
       {table.shape !== "round" && <button type="button" onClick={() => onChange({ rotation: table.rotation === 90 ? 0 : 90 })} className="btn-ghost py-1 text-xs">Draaien</button>}

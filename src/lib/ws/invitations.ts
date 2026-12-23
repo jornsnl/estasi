@@ -28,9 +28,10 @@ export async function invitationsFor(coupleId: string): Promise<InvitationRow[]>
     query<Invitation>("select * from invitations where couple_id = $1 order by position, created_at", [coupleId]),
     query<{ id: string; email: string; people: string[] }>(
       // Guests made from the children of the list itself are left out, so they never decide a match.
+      // Neither do people someone else signed off: they may have an invitation of their own.
       `select r.id, r.email,
               array_remove(array[r.first_name || ' ' || r.last_name] || array_agg(g.first_name || ' ' || g.last_name), null) as people
-         from rsvp_responses r left join guests g on g.response_id = r.id and g.invitation_child_id is null
+         from rsvp_responses r left join guests g on g.response_id = r.id and g.invitation_child_id is null and not g.signed_off
         where r.couple_id = $1 group by r.id`,
       [coupleId],
     ),
@@ -62,7 +63,7 @@ export async function syncInvitationChildren(coupleId: string): Promise<void> {
          from rsvp_responses r left join rsvp_forms f on f.id = r.form_id where r.couple_id = $1`,
       [coupleId],
     ),
-    query<SyncGuest>("select id, response_id, first_name, last_name, is_kid, invitation_child_id, group_id from guests where couple_id = $1 order by created_at", [coupleId]),
+    query<SyncGuest>("select id, response_id, first_name, last_name, is_kid, invitation_child_id, group_id, signed_off from guests where couple_id = $1 order by created_at", [coupleId]),
   ]);
   const plan = planChildSync({
     invitations: rows.map((r) => ({ id: r.id, names: r.names, group_id: r.group_id, response_id: r.responded === "yes" ? r.match_id : null })),

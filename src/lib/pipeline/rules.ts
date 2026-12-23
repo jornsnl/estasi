@@ -48,7 +48,7 @@ export const INTEREST_LABELS: Record<Interest, string> = {
   overig: "Overig",
 };
 
-export const SOURCES = ["website", "instagram", "meta_ads", "aanbeveling", "beurs", "mail", "handmatig", "overig"] as const;
+export const SOURCES = ["website", "instagram", "meta_ads", "aanbeveling", "beurs", "breedenborg", "mail", "handmatig", "overig"] as const;
 export type Source = (typeof SOURCES)[number];
 
 export const SOURCE_LABELS: Record<Source, string> = {
@@ -57,6 +57,7 @@ export const SOURCE_LABELS: Record<Source, string> = {
   meta_ads: "Meta Ads",
   aanbeveling: "Via via",
   beurs: "Beurs",
+  breedenborg: "Breedenborg",
   mail: "Mail",
   handmatig: "Handmatig",
   overig: "Overig",

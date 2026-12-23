@@ -176,7 +176,7 @@ async function RowsPrint({ coupleId, tab, colorOf }: { coupleId: string; tab: Ru
           <tr key={r.id} className="border-b border-line" style={{ boxShadow: `inset 3px 0 0 ${colorOf(r.people?.[0] ?? "")}` }}>
             {schedule ? (
               <>
-                <td className={`${td} pl-2 whitespace-nowrap`}>{r.at_time}</td><td className={td}>{who(r.people, r.who)}</td><td className={td}>{r.what}</td>
+                <td className={`${td} pl-2 whitespace-nowrap`}>{r.at_time}{r.next_day && <span className="block text-[9px] text-muted">volgende dag</span>}</td><td className={td}>{who(r.people, r.who)}</td><td className={td}>{r.what}</td>
                 <td className={td}>{r.info}</td><td className={td}>{r.location}</td><td className={td}>{r.rain_location}</td>
               </>
             ) : (

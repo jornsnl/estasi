@@ -21,6 +21,8 @@ export interface Row {
   name: string;
   role: string;
   group_kind: "day" | "evening" | "custom" | null;
+  /** The couple itself: always in the list, the name comes from Gegevens. */
+  partner?: 1 | 2 | null;
   diet: string;
   summary: string;
   cells: Record<string, { checked: boolean; count: number }>;
@@ -171,6 +173,8 @@ export function MealTable({ coupleId, moments, rows, partial }: { coupleId: stri
       <td className="px-3 py-1.5">
         {r.kind === "rsvp" ? (
           <span>{r.name} <span className="ml-1 rounded-full bg-gold-soft px-1.5 text-[10px] text-gold-ink">RSVP</span></span>
+        ) : r.partner ? (
+          <span className="block px-1">{r.name}<span className="block text-xs text-muted">{r.role}</span></span>
         ) : (
           <>
             <input defaultValue={r.name} aria-label="Naam" onBlur={(e) => e.target.value !== e.target.defaultValue && run(updateMealRow(coupleId, r.id, { name: e.target.value }))} className="w-full rounded border border-transparent bg-transparent px-1 hover:border-line focus:border-line focus:bg-white" />
@@ -207,7 +211,7 @@ export function MealTable({ coupleId, moments, rows, partial }: { coupleId: stri
         )}
       </td>
       <td className="px-2 py-1.5">
-        {r.kind !== "rsvp" && (
+        {r.kind !== "rsvp" && !r.partner && (
           <form action={deleteMealRow} onSubmit={(e) => { if (!confirm(`${r.name} verwijderen?`)) e.preventDefault(); }}>
             <input type="hidden" name="coupleId" value={coupleId} />
             <input type="hidden" name="rowId" value={r.id} />

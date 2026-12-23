@@ -1,5 +1,10 @@
 import "server-only";
 import { z } from "zod/v4";
+import { createStudentAccount } from "@/lib/academy-accounts";
+import { AccountError } from "@/lib/auth/supabase-auth";
+import { getStore, type PackageType, type User } from "@/lib/data";
+import { ACCESS_MONTHS } from "@/lib/domain/access";
+import { LIMITS } from "@/lib/domain/input";
 import { createCouple } from "@/lib/ws/couples";
 import { isUuid, one, query, tx } from "@/lib/db";
 import { splitName } from "@/lib/ws/pure";
@@ -27,7 +32,9 @@ export interface Lead {
   source_note: string;
   wedding_date: string | null;
   location: string;
-  guests: number | null;
+  /** Day and evening guests apart (feedback Sabine, december). Migration 0041. */
+  guests_day: number | null;
+  guests_evening: number | null;
   stage: Stage;
   position: number;
   value_cents: number | null;
@@ -37,6 +44,8 @@ export interface Lead {
   next_action_date: string | null;
   lost_reason: string;
   couple_id: string | null;
+  /** The student made from this lead. Migration 0041. */
+  student_user_id: string | null;
   stage_changed_at: Date;
   closed_at: Date | null;
   created_at: Date;
@@ -46,7 +55,7 @@ export interface Lead {
 export interface Activity {
   id: string;
   lead_id: string;
-  kind: "created" | "stage" | "note" | "couple";
+  kind: "created" | "stage" | "note" | "couple" | "student";
   from_stage: Stage | null;
   to_stage: Stage | null;
   body: string;
@@ -70,7 +79,8 @@ export const leadFields = z.object({
   source_note: text(300),
   wedding_date: date.nullable(),
   location: text(200),
-  guests: z.number().int().min(0).max(5000).nullable(),
+  guests_day: z.number().int().min(0).max(5000).nullable(),
+  guests_evening: z.number().int().min(0).max(5000).nullable(),
   value_cents: z.number().int().min(0).max(100_000_000).nullable(),
   probability: z.number().int().min(0).max(100).nullable(),
   notes: text(5000),
@@ -132,15 +142,15 @@ export async function createLead(input: NewLeadInput): Promise<Result<Lead>> {
   const v = parsed.data;
   const stage = v.stage ?? "nieuw";
   const lead = await one<Lead>(
-    `insert into public.pipeline_leads (title, contact_name, partner_name, email, phone, interest, source, wedding_date, location, guests,
+    `insert into public.pipeline_leads (title, contact_name, partner_name, email, phone, interest, source, wedding_date, location, guests_day,
                                         stage, position, value_cents, probability, notes, next_action, next_action_date, lost_reason,
-                                        instagram, source_note)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) returning *`,
+                                        instagram, source_note, guests_evening)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) returning *`,
     [
       v.title, v.contact_name ?? "", v.partner_name ?? "", v.email ?? "", v.phone ?? "", v.interest ?? "weddingplanning", v.source ?? "handmatig",
-      v.wedding_date ?? null, v.location ?? "", v.guests ?? null, stage, await topPosition(stage), v.value_cents ?? null, v.probability ?? null,
+      v.wedding_date ?? null, v.location ?? "", v.guests_day ?? null, stage, await topPosition(stage), v.value_cents ?? null, v.probability ?? null,
       v.notes ?? "", v.next_action ?? "", v.next_action_date ?? null, v.lost_reason ?? "",
-      v.instagram ?? "", v.source_note ?? "",
+      v.instagram ?? "", v.source_note ?? "", v.guests_evening ?? null,
     ],
   );
   return { ok: true, value: lead! };
@@ -244,4 +254,52 @@ export async function convertToCouple(id: string, actorId: string): Promise<Resu
   await query("update public.pipeline_leads set couple_id = $2 where id = $1", [id, coupleId]);
   if (lead.stage !== "geboekt") await moveLead(id, "geboekt");
   return { ok: true, value: { coupleId, created } };
+}
+
+/**
+ * "Maak cursistenomgeving" (feedback Sabine, december): makes a student with the
+ * details of the lead and mails the invitation, or links the student that already
+ * has this e-mail address. The lead moves to Geboekt.
+ */
+export async function convertToStudent(id: string, owner: User, pkg: PackageType): Promise<Result<{ userId: string; email: string; created: boolean; mailed: boolean }>> {
+  const lead = await getLead(id);
+  if (!lead) return { ok: false, error: "Lead niet gevonden." };
+  if (lead.student_user_id) return { ok: true, value: { userId: lead.student_user_id, email: lead.email, created: false, mailed: false } };
+  const name = (lead.contact_name || lead.title.replace(/ · Academy$/, "")).trim().slice(0, LIMITS.name);
+  if (!lead.email) return { ok: false, error: "Vul eerst het e-mailadres van de lead in en sla op. Daar gaat de uitnodiging naartoe." };
+
+  const store = getStore();
+  const existing = await store.getUserByEmail(lead.email);
+  if (existing && existing.role !== "student") {
+    return { ok: false, error: `${lead.email} heeft al een ander account (bruidspaar of beheer). Vul voor de Academy een ander e-mailadres in.` };
+  }
+  let userId = existing?.id;
+  let mailed = false;
+  if (!userId) {
+    if (pkg === "B" && !(await store.getSettings()).practicalSpotsAvailable) {
+      return { ok: false, error: "Er zijn geen praktijkplekken beschikbaar voor pakket B. Zet ze eerst open bij Instellingen, of kies pakket A." };
+    }
+    try {
+      const made = await createStudentAccount(owner, {
+        name,
+        email: lead.email,
+        package: pkg,
+        purchasedAt: new Date().toISOString(),
+        months: ACCESS_MONTHS,
+        phone: lead.phone.slice(0, LIMITS.phone),
+        // The sign up page keeps the home town in the location of the lead.
+        city: lead.interest === "academy" ? lead.location.slice(0, LIMITS.city) : "",
+        companyName: "",
+        ownerNotes: lead.notes.slice(0, LIMITS.ownerNotes),
+      });
+      userId = made.user.id;
+      mailed = made.mailed;
+    } catch (err) {
+      if (err instanceof AccountError) return { ok: false, error: err.message };
+      throw err;
+    }
+  }
+  await query("update public.pipeline_leads set student_user_id = $2 where id = $1", [id, userId]);
+  if (lead.stage !== "geboekt") await moveLead(id, "geboekt");
+  return { ok: true, value: { userId, email: lead.email, created: !existing, mailed } };
 }

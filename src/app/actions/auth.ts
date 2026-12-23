@@ -2,15 +2,15 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { sendAccessMail } from "@/lib/academy-accounts";
 import { getStore } from "@/lib/data";
 import { devAuthAllowed, devLinkAccount, devSignIn, newDevSetupLink, setDevPassword } from "@/lib/auth/dev-auth";
 import { MIN_PASSWORD_LENGTH } from "@/lib/auth/password";
 import { mustChangePassword, setMustChangePassword } from "@/lib/auth/temporary-password";
-import { clear, hit, isLimited, LOGIN_PER_EMAIL, LOGIN_PER_IP, RESET_PER_IP } from "@/lib/auth/rate-limit";
+import { clear, hit, isLimited, LOGIN_PER_EMAIL, LOGIN_PER_IP, RESET_PER_EMAIL, RESET_PER_IP } from "@/lib/auth/rate-limit";
 import { currentSession, endSession, forgetFactors, homeFor, startDevSession } from "@/lib/auth/session";
 import {
   isLinkType,
-  sendPasswordReset,
   signInWithPassword,
   updatePassword,
   verifyEmailLink,
@@ -80,12 +80,15 @@ const SETUP_TOKEN_DAYS = 3;
 export async function requestPasswordReset(formData: FormData) {
   const email = String(formData.get("email") ?? "").trim().toLowerCase().slice(0, 200);
   const ipKey = `reset:ip:${await clientIp()}`;
-  if (!isLimited(ipKey, RESET_PER_IP) && /^\S+@\S+\.\S+$/.test(email)) {
+  const emailKey = `reset:email:${email}`;
+  if (!isLimited(ipKey, RESET_PER_IP) && !isLimited(emailKey, RESET_PER_EMAIL) && /^\S+@\S+\.\S+$/.test(email)) {
     hit(ipKey, RESET_PER_IP);
+    hit(emailKey, RESET_PER_EMAIL);
     const store = getStore();
     const user = await store.getUserByEmail(email);
     if (user && supabaseEnabled()) {
-      await sendPasswordReset(user.email);
+      // Never tells the visitor: the answer must not reveal whether an address exists.
+      await sendAccessMail(user).catch((err) => console.error(`[wachtwoord herstellen] ${(err as Error).message}`));
     } else if (user && devAuthAllowed()) {
       // The development login has no mail provider; the link goes to the server log.
       const link = await newDevSetupLink(user.id, SETUP_TOKEN_DAYS);

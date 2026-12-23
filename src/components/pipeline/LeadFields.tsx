@@ -41,7 +41,8 @@ export function LeadFields({ lead, compact = false }: { lead?: Lead; compact?: b
       )}
       {field("weddingDate", "Trouwdatum", <input id="weddingDate" name="weddingDate" type="date" defaultValue={lead?.wedding_date ?? ""} className="input" />)}
       {field("location", "Trouwlocatie", <input id="location" name="location" defaultValue={lead?.location ?? ""} className="input" />)}
-      {field("guests", "Aantal gasten", <input id="guests" name="guests" type="number" min={0} max={5000} defaultValue={lead?.guests ?? ""} className="input" />)}
+      {field("guestsDay", "Aantal daggasten", <input id="guestsDay" name="guestsDay" type="number" min={0} max={5000} defaultValue={lead?.guests_day ?? ""} className="input" />)}
+      {field("guestsEvening", "Aantal avondgasten", <input id="guestsEvening" name="guestsEvening" type="number" min={0} max={5000} defaultValue={lead?.guests_evening ?? ""} className="input" />)}
       {field("value", "Verwachte waarde (€, excl. btw)", <input id="value" name="value" inputMode="decimal" defaultValue={money(lead?.value_cents)} className="input" />)}
       {!compact && (
         <>

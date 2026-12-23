@@ -22,6 +22,7 @@ export function PhotoInput({
   saveLabel = "Foto opslaan",
   className = "",
   avatar,
+  autoSave = false,
 }: {
   name: string;
   /** Accessible name of the input. */
@@ -37,8 +38,12 @@ export function PhotoInput({
    * chosen one before saving; without a photo the first letter. A click on the circle picks a photo.
    */
   avatar?: { src: string | null; initial: string };
+  /** Saves the form as soon as the photo is ready (a form with only this photo in it). */
+  autoSave?: boolean;
 }) {
   const id = useId();
+  // The smaller photo put back into the field: some browsers (Safari) report that as a new choice.
+  const prepared = useRef<File | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<"idle" | "working" | "ready" | "error">("idle");
   const [message, setMessage] = useState("");
@@ -67,6 +72,8 @@ export function PhotoInput({
   async function onChange(event: React.ChangeEvent<HTMLInputElement>) {
     const field = event.target;
     const file = field.files?.[0];
+    if (file && prepared.current && file.name === prepared.current.name && file.size === prepared.current.size && file.lastModified === prepared.current.lastModified) return;
+    prepared.current = null;
     setPreview(null);
     if (!file) {
       setState("idle");
@@ -81,11 +88,19 @@ export function PhotoInput({
       if (ready !== file && typeof DataTransfer !== "undefined") {
         const transfer = new DataTransfer();
         transfer.items.add(ready);
+        prepared.current = ready;
         field.files = transfer.files;
       }
       if (ready.type.startsWith("image/") && ready.type !== "image/heic") setPreview(URL.createObjectURL(ready));
       setState("ready");
-      setMessage(`Klaar om op te slaan (${formatSize(ready.size)}).`);
+      if (autoSave) {
+        // The guard above reads this ref; the state itself is only there after the next render.
+        stateRef.current = "ready";
+        setMessage("Foto wordt opgeslagen…");
+        field.form?.requestSubmit();
+      } else {
+        setMessage(`Klaar om op te slaan (${formatSize(ready.size)}).`);
+      }
     } catch (err) {
       field.value = "";
       setState("error");

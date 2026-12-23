@@ -1,4 +1,4 @@
-import { indexForTime, timeKey } from "./pure";
+import { indexForTime, timeKey, type TimedRow } from "./pure";
 
 /**
  * Pure parts of the draaiboek: the order of the tabs, and the day planning
@@ -157,12 +157,12 @@ export function planSync(existing: ExistingRow[], desired: DerivedRow[]): SyncPl
 }
 
 /** The order of the rows after the given ones moved to their time (the rest stays where it is). */
-export function placeByTime(rows: { id: string; at_time: string }[], ids: string[]): string[] {
+export function placeByTime(rows: (TimedRow & { id: string })[], ids: string[]): string[] {
   let order = [...rows];
   for (const id of ids) {
     const row = order.find((r) => r.id === id);
     if (!row) continue;
-    const to = indexForTime(order, id, row.at_time);
+    const to = indexForTime(order, id, row.at_time, row.next_day);
     order = order.filter((r) => r.id !== id);
     order.splice(to, 0, row);
   }

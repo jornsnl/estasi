@@ -1,10 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { invitedMessage } from "@/lib/academy-accounts";
 import { requireOwner } from "@/lib/auth/session";
 import { isUuid } from "@/lib/db";
 import { STAGE_LABELS, isInterest, isSource, isStage, parseProbability, type Stage } from "@/lib/pipeline/rules";
-import { addNote, convertToCouple, createLead, deleteLead, moveLead, updateLead, type LeadFields } from "@/lib/pipeline/server";
+import { addNote, convertToCouple, convertToStudent, createLead, deleteLead, moveLead, updateLead, type LeadFields } from "@/lib/pipeline/server";
 import { parseMoney } from "@/lib/ws/format";
 import { dateField, done, str } from "@/lib/ws/redirect";
 
@@ -24,7 +25,10 @@ function refresh(id?: string) {
 function fieldsFrom(formData: FormData): Omit<LeadFields, "title"> & { title: string } {
   const interest = str(formData, "interest", 40);
   const source = str(formData, "source", 40);
-  const guests = str(formData, "guests", 6);
+  const guests = (name: string) => {
+    const value = str(formData, name, 6);
+    return value && Number.isInteger(Number(value)) ? Number(value) : null;
+  };
   return {
     title: str(formData, "title", 200),
     contact_name: str(formData, "contactName", 120),
@@ -37,7 +41,8 @@ function fieldsFrom(formData: FormData): Omit<LeadFields, "title"> & { title: st
     source: isSource(source) ? source : "handmatig",
     wedding_date: dateField(formData, "weddingDate"),
     location: str(formData, "location", 200),
-    guests: guests && Number.isInteger(Number(guests)) ? Number(guests) : null,
+    guests_day: guests("guestsDay"),
+    guests_evening: guests("guestsEvening"),
     value_cents: parseMoney(str(formData, "value", 20)),
     probability: parseProbability(str(formData, "probability", 6)),
     notes: str(formData, "notes", 5000),
@@ -120,6 +125,19 @@ export async function convertLeadAction(formData: FormData) {
     result.value.created
       ? "Bruidspaar aangemaakt als concept met de gegevens van de lead. Kies nog het pakket; het bruidspaar ziet niets totdat je het deelt."
       : "De lead is gekoppeld aan het bestaande bruidspaar met hetzelfde e-mailadres.",
+  );
+}
+
+export async function convertLeadToStudentAction(formData: FormData) {
+  const user = await requireOwner();
+  const id = str(formData, "leadId", 40);
+  const result = await convertToStudent(id, user, str(formData, "package", 1) === "B" ? "B" : "A");
+  if (!result.ok) done(isUuid(id) ? leadPage(id) : BOARD, result.error, true);
+  refresh(id);
+  const { userId, email, created, mailed } = result.value;
+  done(
+    `/beheer/cursisten/${userId}`,
+    created ? `Cursistenomgeving aangemaakt met de gegevens van de lead. ${invitedMessage(email, mailed)}` : "De lead is gekoppeld aan de bestaande cursist met hetzelfde e-mailadres.",
   );
 }
 

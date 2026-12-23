@@ -38,7 +38,9 @@ export const IMAGE_ACCEPT_ATTR = "image/jpeg,image/png,image/webp,image/gif";
 /** Like storeUpload, but only accepts pictures (lesson images); stored as course material. */
 export async function storeImageUpload(value: FormDataEntryValue | null, uploadedBy: string, belongsTo: string | null = null): Promise<FileRef | null> {
   if (!value || typeof value === "string" || value.size === 0) return null;
-  const ext = value.name.split(".").pop()?.toLowerCase() ?? "";
+  const named = value.name.split(".").pop()?.toLowerCase() ?? "";
+  // A photo without a known extension (.jfif, or a name without one) goes by the type the browser gives it.
+  const ext = IMAGE_TYPES[named] ? named : (Object.keys(IMAGE_TYPES).find((e) => value.type && IMAGE_TYPES[e].includes(value.type)) ?? named);
   const mimes = IMAGE_TYPES[ext];
   if (!mimes || (value.type && !mimes.includes(value.type))) {
     throw new UploadError("Alleen afbeeldingen (jpg, png, webp of gif) zijn toegestaan.");

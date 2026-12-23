@@ -59,7 +59,7 @@ export default async function MealsPage({
         <MealTable
           coupleId={couple.id}
           moments={plainMoments}
-          rows={rows.map((r) => ({ id: r.id, kind: r.kind, name: r.name, role: r.role, group_kind: r.group_kind, diet: r.diet, summary: r.summary, cells: r.cells }))}
+          rows={rows.map((r) => ({ id: r.id, kind: r.kind, name: r.name, role: r.role, group_kind: r.group_kind, partner: r.partner, diet: r.diet, summary: r.summary, cells: r.cells }))}
           partial={partial.map((g) => ({ id: g.id, name: g.name, group: g.group, is_kid: g.is_kid, diet: g.diet, partial_note: g.partial_note, reviewed: g.meals_reviewed, excluded: g.excluded }))}
         />
         <div className="flex flex-wrap gap-4">

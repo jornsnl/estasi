@@ -286,27 +286,40 @@ export async function saveLessonEditor(formData: FormData) {
 
 // Settings
 
-export async function saveSettings(formData: FormData) {
+const HEADER_PATH = "/beheer/instellingen#headerfoto";
+
+/** The header photo of the Academy, saved on its own (feedback Sabine, december). */
+export async function saveHeaderPhotoAction(formData: FormData) {
   const owner = await requireOwner();
   const store = getStore();
-  const before = await store.getSettings();
-  let headerImageFileId = formData.get("removeHeaderImage") === "on" ? null : before.headerImageFileId ?? null;
-  let newHeader = false;
-  try {
-    const image = await storeImageUpload(formData.get("headerImage"), owner.id);
-    if (image) headerImageFileId = image.id;
-    newHeader = Boolean(image);
-  } catch (err) {
-    if (err instanceof UploadError) done("/beheer/instellingen", err.message, true);
-    throw err;
+  const remove = formData.get("removeHeaderImage") === "on";
+  let image: Awaited<ReturnType<typeof storeImageUpload>> = null;
+  if (!remove) {
+    try {
+      image = await storeImageUpload(formData.get("headerImage"), owner.id);
+    } catch (err) {
+      if (err instanceof UploadError) done(HEADER_PATH, err.message, true);
+      throw err;
+    }
+    // Said out loud: an empty upload used to answer "Instellingen opgeslagen".
+    if (!image) done(HEADER_PATH, "De foto is niet aangekomen. Kies hem opnieuw en wacht tot er staat dat hij is opgeslagen.", true);
   }
+  await store.saveSettings({ ...(await store.getSettings()), headerImageFileId: image?.id ?? null });
+  await audit(owner, image ? "Headerfoto opgeslagen" : "Headerfoto weggehaald");
+  done(HEADER_PATH, image ? "Headerfoto opgeslagen. Hij staat nu bovenaan de hoofdpagina van de Academy." : "Headerfoto weggehaald.");
+}
+
+export async function saveSettings(formData: FormData) {
+  await requireOwner();
+  const store = getStore();
+  const before = await store.getSettings();
   await store.saveSettings({
     // Feedback: the welcome pop-up (video and message) is for couples only, so the Academy no longer
     // asks for one. What was stored stays as it was.
     welcomeVideoUrl: before.welcomeVideoUrl,
     welcomeTitle: before.welcomeTitle,
     welcomeText: before.welcomeText,
-    headerImageFileId,
+    headerImageFileId: before.headerImageFileId,
     contactEmail: str(formData, "contactEmail", LIMITS.contactEmail) || before.contactEmail,
     // Feedback Sabine: the practical spots have their own box with their own save (savePracticalSpotsOpenAction),
     // and the note under the tick box is gone. What was stored stays as it was.
@@ -315,10 +328,7 @@ export async function saveSettings(formData: FormData) {
     answersPrivacyNotice: str(formData, "answersPrivacyNotice", LIMITS.privacyNotice) || before.answersPrivacyNotice,
     privacyText: str(formData, "privacyText", LIMITS.privacyText),
   });
-  done(
-    "/beheer/instellingen",
-    newHeader ? "Headerfoto opgeslagen. Hij staat nu bovenaan de hoofdpagina van de Academy." : headerImageFileId === null && before.headerImageFileId ? "Headerfoto weggehaald." : "Instellingen opgeslagen.",
-  );
+  done("/beheer/instellingen", "Instellingen opgeslagen.");
 }
 
 /** The tick box "Er zijn praktijkplekken beschikbaar", saved on its own (it sits with the weddings, outside the settings form). */

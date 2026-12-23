@@ -1,7 +1,7 @@
 // Who counts where: guests, children and "deel van de dag", for the guest list,
 // the cover of the run sheet and "Wie eet er mee". Pure, so it is unit tested.
 
-import { normName, splitName } from "./pure";
+import { isUnnamedGuest, normName, splitName } from "./pure";
 
 export type Attendance = "yes" | "no" | "partial";
 export type GroupKind = "day" | "evening" | "custom";
@@ -136,6 +136,8 @@ export interface SyncGuest {
   invitation_child_id: string | null;
   /** The group the guest is in now; children follow whoever signed them up. Optional for older callers. */
   group_id?: string | null;
+  /** Signed off in the RSVP by someone else, by name or only as a number. */
+  signed_off?: boolean;
 }
 export interface SyncInvitation {
   id: string;
@@ -193,13 +195,9 @@ export function planChildSync(input: {
     const coming = response && response.attending !== "no" ? response : undefined;
     const rsvpGuests = coming ? input.guests.filter((g) => g.response_id === coming.id && !g.invitation_child_id) : [];
 
-    kids.forEach((child, i) => {
-      const made = own.get(child.id);
-      if (!coming) {
-        if (made) removals.push(made.id);
-        if (child.linked_guest_id) links.push({ childId: child.id, guestId: null });
-        return;
-      }
+    const matches = new Map<string, SyncGuest | undefined>();
+    kids.forEach((child) => {
+      if (!coming) return;
       const name = normName(child.name);
       const first = name.split(" ")[0] ?? "";
       const free = rsvpGuests.filter((g) => !taken.has(g.id));
@@ -207,10 +205,24 @@ export function planChildSync(input: {
       const match = name
         ? free.find((g) => g.id === child.linked_guest_id && (full(g) === name || normName(g.first_name) === first)) ??
           free.find((g) => full(g) === name) ??
-          free.find((g) => g.is_kid && normName(g.first_name) === first)
+          free.find((g) => (g.is_kid || g.signed_off) && normName(g.first_name) === first)
         : undefined;
+      matches.set(child.id, match);
+      if (match) taken.add(match.id);
+    });
+
+    // Someone signed off without a name takes the place of a child the RSVP does not mention
+    // (children first): otherwise that child would still be added as coming.
+    const unnamed = rsvpGuests.filter((g) => g.signed_off && !taken.has(g.id) && isUnnamedGuest(g.first_name)).sort((a, b) => Number(b.is_kid) - Number(a.is_kid));
+    kids.forEach((child, i) => {
+      const made = own.get(child.id);
+      if (!coming) {
+        if (made) removals.push(made.id);
+        if (child.linked_guest_id) links.push({ childId: child.id, guestId: null });
+        return;
+      }
+      const match = matches.get(child.id) ?? unnamed.shift();
       if (match) {
-        taken.add(match.id);
         if (child.linked_guest_id !== match.id) links.push({ childId: child.id, guestId: match.id });
         if (made) removals.push(made.id);
         return;

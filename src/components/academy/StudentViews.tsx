@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { firstName } from "@/lib/util/format";
 import { AccessNotice } from "@/components/AccessNotice";
 import { NewFeedbackNotice } from "@/components/academy/NewFeedbackNotice";
 import { Badge } from "@/components/Badge";
@@ -65,7 +66,7 @@ export function DashboardView({
         )}
         <div className={`relative px-6 py-10 sm:px-10 sm:py-14 ${settings.headerImageFileId ? "[text-shadow:0_1px_12px_rgb(0_0_0/0.35)]" : ""}`}>
           <p className="text-[11px] font-semibold tracking-[0.2em] text-gold-soft uppercase">Future Weddings Academy</p>
-          <h1 className="mt-2 text-4xl text-white sm:text-5xl">Welkom, {o.user.name.split(" ")[0]}</h1>
+          <h1 className="mt-2 text-4xl text-white sm:text-5xl">Welkom {firstName(o.user.name)}</h1>
           {active && current && <p className="mt-3 max-w-xl text-[15px] text-white/85">Je bent bezig met {current.module.title}.</p>}
           {active && next && (
             <Link href={links.lesson(next.id)} className="btn-gold mt-6 inline-flex">Ga verder: {next.title}</Link>

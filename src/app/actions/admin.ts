@@ -2,9 +2,10 @@
 
 import { redirect } from "next/navigation";
 import { audit } from "@/lib/academy";
-import { createDevAccount, deleteDevAccount, newDevSetupLink, setDevPassword } from "@/lib/auth/dev-auth";
+import { createStudentAccount, invitedMessage, sendAccessMail } from "@/lib/academy-accounts";
+import { newDevSetupLink, setDevPassword } from "@/lib/auth/dev-auth";
 import { requireOwner } from "@/lib/auth/session";
-import { AccountError, createAccountWithPassword, deleteAccount, inviteAccount, resendAccess, setPasswordAsAdmin } from "@/lib/auth/supabase-auth";
+import { AccountError, setPasswordAsAdmin } from "@/lib/auth/supabase-auth";
 import { setMustChangePassword, temporaryPasswordProblem } from "@/lib/auth/temporary-password";
 import { supabaseEnabled } from "@/lib/supabase/config";
 import { getStore, type Enrollment, type PackageType, type PracticalStatus } from "@/lib/data";
@@ -16,7 +17,6 @@ import { deleteFeedbackConcept, getSubmissionById, getVersion, relockModule, sav
 import { ASSESSMENT_LABELS, FEEDBACK_STATUS_LABELS, isAssessment, isFeedbackStatus } from "@/lib/domain/feedback";
 import { storeUpload, UploadError } from "@/lib/uploads";
 import { formatDate, fromDateInput } from "@/lib/util/format";
-import { newId } from "@/lib/util/id";
 
 const SETUP_DAYS = 7;
 const str = (formData: FormData, name: string, max = 500) => String(formData.get(name) ?? "").trim().slice(0, max);
@@ -47,7 +47,7 @@ export async function createStudent(formData: FormData) {
     done("/beheer/cursisten/nieuw", "Er zijn geen praktijkplekken beschikbaar. Zet ze eerst open bij Instellingen.", true);
   }
 
-  // "invite": Supabase mails a link and the student chooses a password.
+  // "invite": we mail a link and the student chooses a password.
   // "password": Sabine sets the password herself and no e-mail is sent.
   const withPassword = str(formData, "access") === "password";
   const password = withPassword ? String(formData.get("password") ?? "").trim() : "";
@@ -57,89 +57,32 @@ export async function createStudent(formData: FormData) {
     if (problem) done("/beheer/cursisten/nieuw", problem, true);
   }
 
-  const now = new Date().toISOString();
-  const supabase = supabaseEnabled();
-  let userId: string;
+  let made: Awaited<ReturnType<typeof createStudentAccount>>;
   try {
-    // With Supabase the account (and its id) comes from Supabase Auth, which also mails the invite.
-    // The development login makes the account itself and shows the link on the student page.
-    if (supabase) userId = withPassword ? await createAccountWithPassword(email, name, password) : await inviteAccount(email, name);
-    else userId = await createDevAccount(email, name);
-  } catch (err) {
-    console.error(err);
-    if (err instanceof AccountError) done("/beheer/cursisten/nieuw", err.message, true);
-    done(
-      "/beheer/cursisten/nieuw",
-      "De uitnodiging kon niet worden verstuurd. Controleer het e-mailadres en de e-mailinstellingen in Supabase, of kies \"Zelf een wachtwoord instellen\".",
-      true,
-    );
-  }
-  try {
-    await store.createUser({
-      id: userId,
-      email,
+    made = await createStudentAccount(owner, {
       name,
-      role: "student",
-      activatedAt: withPassword ? now : null,
-      createdAt: now,
-      lastActiveAt: null,
-    });
-    await store.saveProfile({
-      userId,
+      email,
+      package: pkg,
+      purchasedAt,
+      months,
       phone: str(formData, "phone", LIMITS.phone),
       city: str(formData, "city", LIMITS.city),
       companyName: str(formData, "companyName", LIMITS.companyName),
-      photoFileId: null,
-      instagram: "",
-      website: "",
-      intro: "",
-      goals: "",
-      updatedAt: now,
-    });
-    await store.createEnrollment({
-      id: newId(),
-      userId,
-      package: pkg,
-      purchasedAt,
-      endsAt: addMonths(purchasedAt, months),
-      pausedAt: null,
-      pauses: [],
-      revokedAt: null,
-      onlineCompletedAt: null,
-      certificateReleasedAt: null,
-      certificateCode: null,
-      practicalStatus: "none",
-      practicalCertificateReleasedAt: null,
-      practicalCertificateCode: null,
       ownerNotes: str(formData, "ownerNotes", LIMITS.ownerNotes),
+      password: withPassword ? { value: password, mustChange } : undefined,
     });
-    if (!supabase) {
-      if (withPassword) await setDevPassword(userId, password);
-      else await newDevSetupLink(userId, SETUP_DAYS);
-    }
-    if (mustChange) await setMustChangePassword(userId, true);
   } catch (err) {
-    // Do not leave a half made account behind (the users row cascades away with it).
-    await (supabase ? deleteAccount(userId) : deleteDevAccount(userId)).catch(() => undefined);
+    if (err instanceof AccountError) done("/beheer/cursisten/nieuw", err.message, true);
     throw err;
   }
-  await audit(
-    owner,
-    "Cursist aangemaakt",
-    `Pakket ${pkg} · ${PACKAGE_LABELS[pkg]}, aankoopdatum ${formatDate(purchasedAt)}, toegang ${plural(months, "maand", "maanden")}${
-      withPassword ? `, wachtwoord ingesteld door opleider${mustChange ? " (cursist kiest bij eerste login een eigen)" : ""}` : ""
-    }`,
-    userId,
-  );
   done(
-    studentPath(userId),
+    studentPath(made.user.id),
     withPassword
       ? `Cursist aangemaakt met het wachtwoord dat je hebt ingesteld; er is geen mail verstuurd. Geef het e-mailadres en wachtwoord zelf door aan ${name}.${
           mustChange ? " Na het inloggen kiest de cursist een eigen wachtwoord." : ""
         }`
-      : supabase
-        ? `Cursist aangemaakt. De uitnodiging is gemaild naar ${email}.`
-        : "Cursist aangemaakt. Stuur de activatielink hieronder naar de cursist.",
+      : `Cursist aangemaakt. ${invitedMessage(email, made.mailed)}`,
+    !withPassword && !made.mailed && supabaseEnabled(),
   );
 }
 
@@ -151,13 +94,16 @@ export async function newSetupLink(formData: FormData) {
   if (!user || user.role !== "student") done("/beheer", "Cursist niet gevonden.", true);
 
   if (supabaseEnabled()) {
-    let kind: "invite" | "reset";
+    let mail: Awaited<ReturnType<typeof sendAccessMail>> | null = null;
     try {
-      kind = await resendAccess(user);
+      mail = await sendAccessMail(user, owner.name);
     } catch (err) {
       console.error(err);
-      done(studentPath(userId), "Versturen is niet gelukt. Probeer het over een minuut opnieuw.", true);
     }
+    if (!mail?.sent) {
+      done(studentPath(userId), "De mail kon niet worden verstuurd. Kijk bij Mailgeschiedenis waarom, of stel hieronder een tijdelijk wachtwoord in.", true);
+    }
+    const kind = mail.kind;
     const what = kind === "invite" ? "Nieuwe uitnodiging" : "Wachtwoord-herstellink";
     await audit(owner, `${what} gemaild`, "", userId);
     done(studentPath(userId), `${what} gemaild naar ${user.email}.`);

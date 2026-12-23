@@ -20,6 +20,8 @@ export interface Limit {
 
 export const LOGIN_PER_EMAIL: Limit = { max: 5, windowMs: 15 * 60_000 };
 export const LOGIN_PER_IP: Limit = { max: 30, windowMs: 15 * 60_000 };
+/** Nobody can fill the mailbox of someone else with reset mails. */
+export const RESET_PER_EMAIL: Limit = { max: 3, windowMs: 15 * 60_000 };
 export const RESET_PER_IP: Limit = { max: 5, windowMs: 15 * 60_000 };
 
 function live(key: string, now: number): Bucket | undefined {

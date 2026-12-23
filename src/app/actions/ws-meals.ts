@@ -93,8 +93,10 @@ export async function addMealRow(formData: FormData) {
 export async function updateMealRow(coupleId: string, rowId: string, change: { name?: string; role?: string; diet?: string }): Promise<Ok> {
   const ctx = await ctxOf(coupleId);
   if (!ctx || !isUuid(rowId)) return { ok: false, error: "Niet gevonden." };
-  const row = await one<{ kind: string }>("select kind from meal_rows where id = $1 and couple_id = $2", [rowId, ctx.couple.id]);
+  const row = await one<{ kind: string; partner: number | null }>("select kind, partner from meal_rows where id = $1 and couple_id = $2", [rowId, ctx.couple.id]);
   if (!row || row.kind === "rsvp") return { ok: false, error: "Deze regel komt uit de RSVP." };
+  // The names of the couple come from Gegevens.
+  if (row.partner && (change.name !== undefined || change.role !== undefined)) return { ok: false, error: "De naam van het bruidspaar pas je aan bij Gegevens." };
   if (change.name !== undefined && String(change.name).trim()) await query("update meal_rows set name = $2 where id = $1", [rowId, String(change.name).trim().slice(0, 120)]);
   if (change.role !== undefined) await query("update meal_rows set role = $2 where id = $1", [rowId, String(change.role).trim().slice(0, 120)]);
   if (change.diet !== undefined) await query("update meal_rows set diet = $2 where id = $1", [rowId, String(change.diet).trim().slice(0, 500)]);
@@ -104,7 +106,7 @@ export async function updateMealRow(coupleId: string, rowId: string, change: { n
 export async function deleteMealRow(formData: FormData) {
   const ctx = await requireCouple(str(formData, "coupleId", 40));
   const id = str(formData, "rowId", 40);
-  if (isUuid(id)) await query("delete from meal_rows where id = $1 and couple_id = $2 and kind <> 'rsvp'", [id, ctx.couple.id]);
+  if (isUuid(id)) await query("delete from meal_rows where id = $1 and couple_id = $2 and kind <> 'rsvp' and partner is null", [id, ctx.couple.id]);
   await syncAfterSave(ctx.couple.id);
   done(page(ctx, "#tabel"), "Verwijderd.");
 }

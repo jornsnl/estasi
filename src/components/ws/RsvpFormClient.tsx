@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { submitRsvp } from "@/app/actions/rsvp";
 import { SubmitButton } from "@/components/SubmitButton";
 import { AutoTextarea } from "@/components/ws/AutoTextarea";
-import { isQuestionVisible } from "@/lib/ws/pure";
+import { isQuestionVisible, MAX_ABSENT } from "@/lib/ws/pure";
 
 export interface PublicQuestion {
   id: string;
@@ -37,6 +37,8 @@ const choice = "flex items-center gap-2 rounded-lg border border-line bg-white p
 export function RsvpFormClient(p: Props) {
   const [attending, setAttending] = useState("");
   const [count, setCount] = useState(1);
+  // Feedback Sabine (december): a guest signs off others of the same invitation too.
+  const [absent, setAbsent] = useState(0);
   const [relations, setRelations] = useState<string[]>([]);
   // Feedback Sabine (13): with "Deel van de dag", every other person of the sign up says it too.
   const [partyAttendance, setPartyAttendance] = useState<Record<number, "partial" | "yes">>({});
@@ -99,10 +101,37 @@ export function RsvpFormClient(p: Props) {
         )}
       </fieldset>
 
+      {attending && (
+        <fieldset className="space-y-3">
+          <legend className="label">{coming ? "Komt er iemand van jullie uitnodiging niet?" : "Meld je ook anderen af?"}</legend>
+          <label className="block text-sm" htmlFor="absentCount">
+            Aantal personen dat {coming ? "" : "nog meer "}afwezig is{coming ? "" : " (zonder jijzelf)"}
+          </label>
+          <input
+            id="absentCount"
+            name="absentCount"
+            type="number"
+            min={0}
+            max={MAX_ABSENT}
+            value={absent}
+            onChange={(e) => setAbsent(Math.max(0, Math.min(MAX_ABSENT, Math.round(Number(e.target.value)) || 0)))}
+            onFocus={(e) => e.target.select()}
+            className="input w-28"
+          />
+          {absent > 0 && <p className="text-xs text-muted">Vul de namen in als je die weet. Leeg laten mag ook, dan telt alleen het aantal.</p>}
+          {Array.from({ length: absent }, (_, i) => (
+            <div key={i} className="grid gap-2 rounded-xl bg-cream p-3 sm:grid-cols-[1fr_auto]">
+              <input name={`absent_${i}_name`} maxLength={120} placeholder={`Voor- en achternaam afwezige ${i + 1}`} aria-label={`Naam afwezige ${i + 1}`} className="input" />
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" name={`absent_${i}_kid`} className="accent-[#6B1E2E]" /> Kind</label>
+            </div>
+          ))}
+        </fieldset>
+      )}
+
       {coming && (
         <>
           <div>
-            <label className="label" htmlFor="partyCount">Aantal personen (inclusief jijzelf)<Req /></label>
+            <label className="label" htmlFor="partyCount">Aantal personen{absent > 0 ? " dat wel komt" : ""} (inclusief jijzelf)<Req /></label>
             <input
               id="partyCount"
               name="partyCount"
@@ -158,8 +187,8 @@ export function RsvpFormClient(p: Props) {
             <fieldset>
               <legend className="label">Dresscode: {p.dresscode}<Req /></legend>
               {p.dresscodeNote && <p className="mb-2 text-sm whitespace-pre-line text-muted">{p.dresscodeNote}</p>}
-              <div className="flex flex-wrap gap-2 text-sm">
-                <label className={choice}><input type="radio" name="dresscodeOk" value="yes" required className="accent-[#6B1E2E]" /> Ja</label>
+              <div className="grid gap-2 text-sm">
+                <label className={choice}><input type="radio" name="dresscodeOk" value="yes" required className="accent-[#6B1E2E]" /> Ja, ik begrijp de dresscode</label>
                 <label className={choice}><input type="radio" name="dresscodeOk" value="no" className="accent-[#6B1E2E]" /> Nee, ik ontvang graag meer informatie</label>
               </div>
             </fieldset>

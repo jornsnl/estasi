@@ -160,7 +160,7 @@ export default async function RunSheet({
 }
 
 const editorRow = (r: RunsheetRow) => ({
-  id: r.id, at_time: r.at_time, people: r.people?.length ? r.people : r.who ? [r.who] : [], what: r.what, info: r.info,
+  id: r.id, at_time: r.at_time, next_day: r.next_day, people: r.people?.length ? r.people : r.who ? [r.who] : [], what: r.what, info: r.info,
   location: r.location, rain_location: r.rain_location, by_admin: r.by_admin, created_by_name: r.created_by_name, source: r.source,
 });
 

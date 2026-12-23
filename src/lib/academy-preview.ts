@@ -26,7 +26,7 @@ function madeUpStudent(pkg: PackageType): { user: User; enrollment: Enrollment }
   const year = new Date(now);
   year.setFullYear(year.getFullYear() + 1);
   return {
-    user: { id: PREVIEW_ID, email: "", name: "Nieuwe cursist", role: "student", activatedAt: now.toISOString(), createdAt: now.toISOString(), lastActiveAt: null },
+    user: { id: PREVIEW_ID, email: "", name: "Lisa", role: "student", activatedAt: now.toISOString(), createdAt: now.toISOString(), lastActiveAt: null },
     enrollment: {
       id: PREVIEW_ID,
       userId: PREVIEW_ID,

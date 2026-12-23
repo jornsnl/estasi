@@ -97,3 +97,6 @@ export function signupToLead(input: SignupInput, today: string): SignupResult {
     },
   };
 }
+
+/** The package someone chose on the sign up page, read back from the notes of the lead; A when unknown. */
+export const packageFromNotes = (notes: string): "A" | "B" => (new RegExp(`^Pakket: ${SIGNUP_PACKAGE_LABELS.B.replace("+", "\\+")}$`, "m").test(notes) ? "B" : "A");

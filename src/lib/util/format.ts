@@ -76,3 +76,6 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} kB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/** "Lisa" from "Lisa de Vries". */
+export const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? "";

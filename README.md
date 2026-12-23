@@ -75,6 +75,15 @@ Overige commando's: `npm test` (regels voor toegang, voortgang en feedback; met 
 * Your Wedding Space: rondleidingsknop naast de welkomsttekst; per persoon in een huishouden een naam (`invitations.people`); gast verwijderen met "Weet je het zeker?"; RSVP met "deel van de dag" vraagt het per meekomende gast; opstellingen in- en uitzoomen en ook door het bruidspaar te maken; moodboardfoto's openen en downloaden (`?download=1`); Styling in de volgorde Moodboard, Kleuren (ook voor het bruidspaar), Themaomschrijving, Styling per plek; Opdrachten als tegels met foto (foto per standaardopdracht); een vastgelegde leverancier komt in het kostenoverzicht; "Eet mee" bij een leverancier zet die op de etenslijst (`meal_rows.supplier_id`); "Afspraken met de locatie" op Afspraken (`venue_agreements`)
 * Lesinhoud: blok "Feedback" onder een opdracht zet het feedbackvinkje bij die opdracht aan; een download-/linkblok zonder bestand of link zegt "Het bestand volgt nog" in plaats van naar de pagina zelf te linken, en meer documenttypen mogen
 
+**Feedback Sabine, december (13 punten, migratie `0041`)**
+* Academy: de uitnodiging en de herstelmail gaan via dezelfde weg als alle andere mail; bij een lead de knop "Maak cursistenomgeving" (`convertToStudent`, pakket uit de inschrijving, 12 maanden toegang, de uitnodiging gaat meteen mee); de headerfoto heeft een eigen formulier en wordt bij het kiezen meteen opgeslagen; in de header staat "Welkom" met alleen de voornaam
+* Pipeline: bron Breedenborg, en daggasten en avondgasten apart (`guests_day`, `guests_evening`; het oude totaal staat bij de daggasten)
+* RSVP: de dresscodeopties onder elkaar, en een gast meldt ook anderen af, met naam of alleen een aantal. Zij komen als afgemeld in de gastenlijst (`rsvp_responses.absent_count`)
+* Draaiboek: vinkje "Volgende dag" bij een tijd na middernacht (`runsheet_rows.next_day`)
+* Eetmomenten: het bruidspaar staat bovenaan (`meal_rows.partner`, naam uit Gegevens)
+* Dineropstelling: per lange tafel beide koppen, alleen links of alleen rechts (`head_side`), en losse stoelen (vorm `chair`): sleep een gast naar een lege plek of kies "+ Losse stoel"
+* Facturen & Offertes: het bruidspaar voegt zelf documenten toe en kan alleen de eigen documenten vervangen of verwijderen
+
 ## Community en privéberichten (Academy)
 
 Eén gezamenlijke community voor alle cursisten met actieve toegang en Sabine, plus een privégesprek tussen Sabine en elke cursist afzonderlijk. Cursist: **Community** (`/community`) en **Privéchat** (`/prive-chat`). Beheer: **Community** (`/beheer/community`) en **Privéberichten** (`/beheer/berichten`). Het menu toont het aantal ongelezen berichten (bij Sabine telt de community ook open meldingen mee).
@@ -155,7 +164,7 @@ Met `SUPABASE_URL` gebruikt de app Supabase voor alles: database (via `DATABASE_
 Hoe het in elkaar zit:
 * Alle gegevens lopen via de server, rechtstreeks met Postgres (`DATABASE_URL`, `src/lib/data/pg-store.ts`). De server actions controleren eerst de rol. De tabellen zijn dicht voor de publieke API; row level security staat aan als extra slot
 * Inloggen via Supabase Auth (`src/lib/auth/session.ts` en `supabase-auth.ts`). Sessies staan in cookies en worden ververst door `src/middleware.ts`
-* Uitnodiging en herstel: Supabase mailt een link naar `/auth/bevestigen`. De link wordt pas gebruikt als de cursist op Doorgaan drukt, zodat virusscanners in de mail hem niet opmaken. Daarna kiest de cursist een wachtwoord op `/wachtwoord-instellen`
+* Uitnodiging en herstel: Supabase maakt alleen de link naar `/auth/bevestigen`; de app mailt hem zelf (`src/lib/academy-accounts.ts`, via `sendMail`, dus Resend of SMTP). In de mailgeschiedenis staan ze als *Academy uitnodiging* en *Academy wachtwoord*, zonder de tekst omdat er een inloglink in staat. De link wordt pas gebruikt als de cursist op Doorgaan drukt, zodat virusscanners in de mail hem niet opmaken. Daarna kiest de cursist een wachtwoord op `/wachtwoord-instellen`
 * Zonder mail: bij Cursist toevoegen kan de opleider kiezen voor "Zelf een wachtwoord instellen". Het account wordt dan met `auth.admin.createUser` aangemaakt (e-mailadres meteen bevestigd), er gaat geen uitnodiging, en standaard kiest de cursist bij de eerste login een eigen wachtwoord
 * Tijdelijk wachtwoord (noodoptie): op de cursistpagina kan de opleider onder Gegevens een tijdelijk wachtwoord instellen (via de admin-API van Supabase Auth, die ook het e-mailadres bevestigt). Zij geeft het zelf door. Zolang `public.users.must_change_password` aan staat, stuurt de app de cursist na het inloggen en bij elke Academy-pagina naar `/wachtwoord-instellen`; na een eigen wachtwoord werkt het tijdelijke niet meer. Het wachtwoord komt nooit in het logboek of in een URL (migratie `0032`)
 * Tweestapsverificatie is optioneel. De opleider zet hem aan via Instellingen (aanbevolen). Wie een authenticator app heeft gekoppeld, moet bij elke nieuwe login de code geven

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { addPracticalSpotAction, removePracticalSpotAction, savePracticalSpotsOpenAction, saveSettings, updatePracticalSpotAction } from "@/app/actions/content";
+import { addPracticalSpotAction, removePracticalSpotAction, saveHeaderPhotoAction, savePracticalSpotsOpenAction, saveSettings, updatePracticalSpotAction } from "@/app/actions/content";
 import { sendTestMail } from "@/app/actions/mail-test";
 import { AutoSubmitCheckbox } from "@/components/AutoSubmitCheckbox";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
@@ -56,6 +56,28 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           )}
         </section>
       )}
+      {/* Feedback Sabine (december): the photo did not show in the header. It has its own form now and is
+          saved as soon as it is chosen, so it no longer depends on the big settings form below. */}
+      <section id="headerfoto" className="card mb-6 scroll-mt-6 space-y-3 p-6">
+        <h2 className="text-2xl">Headerfoto op de hoofdpagina</h2>
+        {s.headerImageFileId && (
+          // eslint-disable-next-line @next/next/no-img-element -- private file behind /api/bestanden
+          <img src={`/api/bestanden/${s.headerImageFileId}`} alt="De headerfoto van nu" className="h-28 w-full max-w-md rounded-xl border border-line object-cover" />
+        )}
+        <form action={saveHeaderPhotoAction}>
+          <PhotoInput name="headerImage" label="Headerfoto kiezen" saveLabel="Headerfoto opslaan" autoSave />
+        </form>
+        {s.headerImageFileId && (
+          <form action={saveHeaderPhotoAction}>
+            <input type="hidden" name="removeHeaderImage" value="on" />
+            <SubmitButton className="text-xs text-muted underline hover:text-bordeaux" confirm="De headerfoto weghalen?">Foto weghalen</SubmitButton>
+          </form>
+        )}
+        <p className="hint">
+          Kies een foto, hij wordt meteen opgeslagen. Zonder foto krijgt de header de kleuren van Estasi. Een brede, liggende foto werkt het mooist.{" "}
+          {s.headerImageFileId && <Link href="/beheer/voorbeeld" className="text-bordeaux underline">Bekijk de hoofdpagina</Link>}
+        </p>
+      </section>
       <form action={saveSettings} className="space-y-6">
         <section className="card space-y-4 p-6">
           <h2 className="text-2xl">Dashboard</h2>
@@ -63,19 +85,6 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             De welkomstvideo en het welkomstbericht zijn alleen voor bruidsparen en stel je in bij{" "}
             <Link href="/beheer/rondleiding" className="text-bordeaux underline">Systeem, Rondleiding</Link>. Cursisten krijgen ze niet te zien.
           </p>
-          <div className="space-y-1">
-            <p className="label">Headerfoto op de hoofdpagina</p>
-            {s.headerImageFileId && (
-              // eslint-disable-next-line @next/next/no-img-element -- private file behind /api/bestanden
-              <img src={`/api/bestanden/${s.headerImageFileId}`} alt="" className="h-28 w-full max-w-md rounded-xl border border-line object-cover" />
-            )}
-            <PhotoInput name="headerImage" label="Headerfoto kiezen" saveLabel="Headerfoto opslaan" />
-            {s.headerImageFileId && <label className="flex items-center gap-2 text-xs text-muted"><input type="checkbox" name="removeHeaderImage" /> Foto weghalen</label>}
-            <p className="hint">
-              Optioneel. Zonder foto krijgt de header de kleuren van Estasi. Een brede, liggende foto werkt het mooist.{" "}
-              {s.headerImageFileId && <Link href="/beheer/voorbeeld" className="text-bordeaux underline">Bekijk de hoofdpagina</Link>}
-            </p>
-          </div>
           <div>
             <label htmlFor="contactEmail" className="label">Contactadres voor cursisten</label>
             <input id="contactEmail" name="contactEmail" type="email" defaultValue={s.contactEmail} maxLength={LIMITS.contactEmail} className="input" />

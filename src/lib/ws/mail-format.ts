@@ -170,12 +170,14 @@ export const MAIL_KINDS = {
   toegang: "Academy toegang loopt af",
   academy_feedback: "Academy feedback",
   academy_inschrijving: "Academy inschrijving",
+  academy_uitnodiging: "Academy uitnodiging",
+  academy_wachtwoord: "Academy wachtwoord",
   test: "Testmail",
   overig: "Overig",
 } as const;
 export type MailKind = keyof typeof MAIL_KINDS;
 
-const ACADEMY_KINDS = new Set<string>(["community", "privebericht", "toegang", "academy_feedback", "academy_inschrijving"]);
+const ACADEMY_KINDS = new Set<string>(["community", "privebericht", "toegang", "academy_feedback", "academy_inschrijving", "academy_uitnodiging", "academy_wachtwoord"]);
 
 /** The brand of a mail follows from its kind: Academy, Wedding Space, or plain Estasi for the rest. */
 export const brandFor = (kind: string | undefined): MailBrand =>

@@ -14,6 +14,8 @@ interface DocRow {
   file_name: string;
   size: number;
   updated_at: Date;
+  /** Uploaded by the couple itself, not by Sabine. */
+  by_couple: boolean;
 }
 
 /**
@@ -32,13 +34,17 @@ export async function DocumentsSection({
   empty: string;
 }) {
   const docs = await query<DocRow>(
-    `select d.id, d.couple_id, d.title, d.file_id, f.name as file_name, f.size, d.updated_at
+    `select d.id, d.couple_id, d.title, d.file_id, f.name as file_name, f.size, d.updated_at,
+            exists (select 1 from members m where m.couple_id = $1 and m.user_id = f.uploaded_by) as by_couple
        from documents d join files f on f.id = d.file_id
       where d.section = $2 and (d.couple_id = $1 or (d.couple_id is null and $2 = 'package'))
       order by d.couple_id nulls first, d.position, d.created_at`,
     [coupleId, section],
   );
   const direct = directUploads();
+  // Feedback Sabine (december): the couple adds its own invoices and quotes, and changes only those.
+  const canAdd = isAdmin || section === "invoices";
+  const canChange = (d: DocRow) => isAdmin || (canAdd && d.by_couple);
   const hidden = (
     <>
       <input type="hidden" name="coupleId" value={coupleId} />
@@ -57,12 +63,13 @@ export async function DocumentsSection({
                 <a href={`/api/ws-bestanden/${d.file_id}`} className="font-medium text-bordeaux underline-offset-2 hover:underline">{d.title}</a>
                 <p className="text-xs text-muted">
                   {d.file_name} · {formatBytes(d.size)} · geüpload {formatDate(d.updated_at)}
+                  {section === "invoices" && d.by_couple ? (isAdmin ? " · toegevoegd door het bruidspaar" : " · door jullie toegevoegd") : ""}
                   {isAdmin && d.couple_id === null ? " · vast document, bij alle bruidsparen" : ""}
                 </p>
               </div>
               <div className="flex items-center gap-3">
                 <a href={`/api/ws-bestanden/${d.file_id}`} download className="btn-secondary py-1.5 text-xs">Downloaden</a>
-                {isAdmin && (
+                {canChange(d) && (
                   <>
                     <details className="relative">
                       <summary className="cursor-pointer text-xs text-bordeaux">Nieuwe versie</summary>
@@ -91,13 +98,14 @@ export async function DocumentsSection({
         </ul>
       )}
 
-      {isAdmin && (
+      {canAdd && (
         <form action={addDocument} className="card space-y-3 p-5">
           {hidden}
-          <h3 className="font-serif text-lg font-semibold">Document uploaden</h3>
+          <h3 className="font-serif text-lg font-semibold">{section === "invoices" ? "Factuur of offerte uploaden" : "Document uploaden"}</h3>
+          {!isAdmin && <p className="text-sm text-muted">Bijvoorbeeld een offerte van een leverancier die jullie zelf hebben geregeld. Sabine ziet het bestand ook.</p>}
           <div>
             <label className="label" htmlFor={`title-${section}`}>Naam (optioneel)</label>
-            <input id={`title-${section}`} name="title" maxLength={200} placeholder="Bijvoorbeeld: Checklist bruiloft" className="input" />
+            <input id={`title-${section}`} name="title" maxLength={200} placeholder={section === "invoices" ? "Bijvoorbeeld: Offerte bloemist" : "Bijvoorbeeld: Checklist bruiloft"} className="input" />
           </div>
           {section === "package" && (
             <fieldset className="flex flex-wrap gap-4 text-sm">

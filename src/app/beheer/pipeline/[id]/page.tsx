@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { addNoteAction, convertLeadAction, deleteLeadAction, setStageAction, updateLeadAction } from "@/app/actions/pipeline";
+import { addNoteAction, convertLeadAction, convertLeadToStudentAction, deleteLeadAction, setStageAction, updateLeadAction } from "@/app/actions/pipeline";
 import { Notice } from "@/components/Notice";
 import { SubmitButton } from "@/components/SubmitButton";
 import { LeadFields } from "@/components/pipeline/LeadFields";
 import { INTEREST_LABELS, instagramUrl, SOURCE_LABELS, STAGES, STAGE_COLORS, STAGE_LABELS } from "@/lib/pipeline/rules";
 import { getLead, leadActivity, type Activity } from "@/lib/pipeline/server";
+import { packageFromNotes, SIGNUP_PACKAGE_LABELS } from "@/lib/pipeline/signup";
+import { getStore } from "@/lib/data";
 import { one } from "@/lib/db";
 import { coupleName, formatDate, formatDateTime, formatMoney } from "@/lib/ws/format";
 
@@ -27,7 +29,7 @@ export default async function LeadPage({
   const { id } = await params;
   const lead = await getLead(id);
   if (!lead) notFound();
-  const [activity, couple] = await Promise.all([
+  const [activity, couple, student] = await Promise.all([
     leadActivity(lead.id),
     lead.couple_id
       ? one<{ id: string; partner1_first: string; partner2_first: string; status: string }>(
@@ -35,7 +37,37 @@ export default async function LeadPage({
           [lead.couple_id],
         )
       : Promise.resolve(null),
+    lead.student_user_id ? getStore().getUser(lead.student_user_id) : Promise.resolve(null),
   ]);
+  const academyCard = (
+    <div className="card space-y-3 p-4">
+      <p className="eyebrow">Future Weddings Academy</p>
+      {student ? (
+        <Link href={`/beheer/cursisten/${student.id}`} className="block text-sm font-medium hover:text-bordeaux">
+          {student.name} →
+        </Link>
+      ) : (
+        <form action={convertLeadToStudentAction} className="space-y-2">
+          <input type="hidden" name="leadId" value={lead.id} />
+          <p className="text-xs text-muted">
+            Maakt een cursistenomgeving met de gegevens van deze lead, 12 maanden toegang vanaf vandaag, en zet de lead op Geboekt. De cursist krijgt meteen de mail om een wachtwoord aan te maken.
+          </p>
+          <label className="sr-only" htmlFor="package">Pakket</label>
+          <select id="package" name="package" defaultValue={packageFromNotes(lead.notes)} className="input py-1.5 text-sm">
+            <option value="A">{SIGNUP_PACKAGE_LABELS.A}</option>
+            <option value="B">{SIGNUP_PACKAGE_LABELS.B}</option>
+          </select>
+          <SubmitButton
+            className="btn-primary w-full"
+            pendingText="Aanmaken…"
+            confirm={lead.email ? `Cursistenomgeving maken en de uitnodiging mailen naar ${lead.email}?` : undefined}
+          >
+            Maak cursistenomgeving
+          </SubmitButton>
+        </form>
+      )}
+    </div>
+  );
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -124,6 +156,9 @@ export default async function LeadPage({
             {lead.wedding_date && <p className="text-sm text-muted">Trouwt op {formatDate(lead.wedding_date)}{lead.location && ` in ${lead.location}`}</p>}
           </div>
 
+          {/* The environment this lead asked for comes first. */}
+          {lead.interest === "academy" && academyCard}
+
           <div className="card space-y-3 p-4">
             <p className="eyebrow">Your Wedding Space</p>
             {couple ? (
@@ -140,6 +175,8 @@ export default async function LeadPage({
               </form>
             )}
           </div>
+
+          {lead.interest !== "academy" && academyCard}
 
           <form action={deleteLeadAction} className="px-1">
             <input type="hidden" name="leadId" value={lead.id} />

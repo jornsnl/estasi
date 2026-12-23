@@ -22,6 +22,44 @@ export function timeKey(value: string): number {
   return m ? Number(m[1]) * 60 + Number(m[2]) : Number.MAX_SAFE_INTEGER;
 }
 
+/** A row of the time line; next_day: the time is after midnight, on the day after the wedding. */
+export interface TimedRow {
+  at_time: string;
+  next_day?: boolean;
+}
+
+/** The place of a row in the time line: 00:30 on the day after comes behind 23:45. */
+export function rowTimeKey(row: TimedRow): number {
+  const key = timeKey(row.at_time);
+  return key !== Number.MAX_SAFE_INTEGER && row.next_day ? key + 24 * 60 : key;
+}
+
+/** At most this many other people can be signed off in one RSVP. */
+export const MAX_ABSENT = 11;
+
+export interface AbsentGuest {
+  first: string;
+  last: string;
+  kid: boolean;
+}
+
+const UNNAMED = "(naam onbekend)";
+export const isUnnamedGuest = (firstName: string) => firstName.endsWith(UNNAMED);
+
+/**
+ * The others a guest signs off (feedback Sabine, december): a name where one
+ * was given, otherwise "Gast 1 (naam onbekend)", so the number is always right.
+ */
+export function absentGuests(count: number, given: { name: string; kid: boolean }[]): AbsentGuest[] {
+  const n = Math.max(0, Math.min(MAX_ABSENT, Math.round(count) || 0));
+  let unknown = 0;
+  return Array.from({ length: n }, (_, i) => {
+    const name = given[i]?.name.trim() ?? "";
+    const kid = given[i]?.kid ?? false;
+    return name ? { ...splitName(name), kid } : { first: `Gast ${++unknown} ${UNNAMED}`, last: "", kid };
+  });
+}
+
 /** Hex colours mentioned in a text, lower case and without duplicates, at most 8. */
 export function extractColors(text: string): string[] {
   return [...new Set((text.match(/#[0-9a-fA-F]{6}\b/g) ?? []).map((c) => c.toLowerCase()))].slice(0, 8);
@@ -109,24 +147,24 @@ export function matchInvitation(
  * Where a row with this time belongs (index among the other rows): before
  * the first row with a later time.
  */
-export function indexForTime(rows: { id: string; at_time: string }[], id: string, time: string): number {
-  const key = timeKey(time);
+export function indexForTime(rows: (TimedRow & { id: string })[], id: string, time: string, nextDay = false): number {
+  const key = rowTimeKey({ at_time: time, next_day: nextDay });
   const others = rows.filter((r) => r.id !== id);
   if (key === Number.MAX_SAFE_INTEGER) return rows.findIndex((r) => r.id === id);
   // Before the first timed row that is later; untimed rows stay with the row above them.
   const later = others.findIndex((r) => {
-    const k = timeKey(r.at_time);
+    const k = rowTimeKey(r);
     return k !== Number.MAX_SAFE_INTEGER && k > key;
   });
   return later === -1 ? others.length : later;
 }
 
 /** A time that does not fit between the timed rows around it (after dragging): shown light red. */
-export function timeOutOfOrder(rows: { at_time: string }[], index: number): boolean {
-  const key = timeKey(rows[index].at_time);
+export function timeOutOfOrder(rows: TimedRow[], index: number): boolean {
+  const key = rowTimeKey(rows[index]);
   if (key === Number.MAX_SAFE_INTEGER) return false;
-  const before = rows.slice(0, index).map((r) => timeKey(r.at_time)).filter((k) => k !== Number.MAX_SAFE_INTEGER);
-  const after = rows.slice(index + 1).map((r) => timeKey(r.at_time)).filter((k) => k !== Number.MAX_SAFE_INTEGER);
+  const before = rows.slice(0, index).map(rowTimeKey).filter((k) => k !== Number.MAX_SAFE_INTEGER);
+  const after = rows.slice(index + 1).map(rowTimeKey).filter((k) => k !== Number.MAX_SAFE_INTEGER);
   return (before.length > 0 && before[before.length - 1] > key) || (after.length > 0 && after[0] < key);
 }
 

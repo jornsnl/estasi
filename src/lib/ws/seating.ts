@@ -19,7 +19,7 @@ export interface Layout {
 
 export interface SeatingState {
   layout: Layout;
-  tables: { id: string; shape: "round" | "square" | "long"; name: string; x: number; y: number; rotation: number; seats: number; long_sides: "both" | "one"; head_seats: boolean }[];
+  tables: { id: string; shape: "round" | "square" | "long" | "chair"; name: string; x: number; y: number; rotation: number; seats: number; long_sides: "both" | "one"; head_seats: boolean; head_side: "both" | "left" | "right" }[];
   /** Chairs with a guest, a typed name or an object on them. */
   seats: { seat_key: string; guest_id: string | null; name: string; object_id: string | null }[];
   /**
@@ -43,7 +43,7 @@ export async function seatingState(coupleId: string, layoutId: string): Promise<
   const layout = await one<Layout>("select * from seating_layouts where id = $1 and couple_id = $2", [layoutId, coupleId]);
   if (!layout) return null;
   const [tables, seats, blocks, candidates, everyone, styling] = await Promise.all([
-    query<SeatingState["tables"][number]>("select id, shape, name, x, y, rotation, seats, long_sides, head_seats from seating_tables where layout_id = $1 order by created_at", [layout.id]),
+    query<SeatingState["tables"][number]>("select id, shape, name, x, y, rotation, seats, long_sides, head_seats, head_side from seating_tables where layout_id = $1 order by created_at", [layout.id]),
     query<SeatingState["seats"][number]>("select seat_key, guest_id, name, object_id from seating_seats where layout_id = $1", [layout.id]),
     query<SeatingState["blocks"][number]>(
       `select b.id, b.styling_item_id, b.kind, b.name, coalesce(i.what, b.name) as what, b.x, b.y

@@ -18,7 +18,7 @@ export default async function InvoicesPage({
       <header>
         <p className="eyebrow">Onderdeel</p>
         <h1 className="mt-1 text-3xl">Facturen & Offertes</h1>
-        <p className="mt-1 text-sm text-muted">Offertes en facturen van Estasi Weddings, om te openen en te downloaden.</p>
+        <p className="mt-1 text-sm text-muted">Offertes en facturen van Estasi Weddings en van leveranciers die {isAdmin ? "het bruidspaar zelf heeft" : "jullie zelf hebben"} geregeld, om te openen, te downloaden en toe te voegen.</p>
       </header>
       <Notice searchParams={searchParams} />
       <DocumentsSection coupleId={couple.id} section="invoices" isAdmin={isAdmin} empty="Nog geen facturen of offertes." />

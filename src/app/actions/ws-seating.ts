@@ -6,7 +6,7 @@ import { logActivity } from "@/lib/ws/couples";
 import { isUuid, one, query, tx } from "@/lib/ws/db";
 import { done, str } from "@/lib/ws/redirect";
 import { seatingState, type SeatingState } from "@/lib/ws/seating";
-import { ceremonyRows, ceremonySeats, cleanRows, evenRows, rowChange, tableSeats, type RowSeats } from "@/lib/ws/seating-geometry";
+import { ceremonyRows, ceremonySeats, cleanRows, evenRows, headChange, rowChange, tableSeats, type RowSeats, type TableShape } from "@/lib/ws/seating-geometry";
 import { isObjectKind, planMove, type MoveSource, type MoveTarget } from "@/lib/ws/seating-moves";
 
 /**
@@ -88,16 +88,67 @@ export async function saveLayout(formData: FormData) {
 
 // Tables (Sabine and the couple) -------------------------------------------------------------------------------------
 
-export async function addTable(coupleId: string, layoutId: string, shape: "round" | "square" | "long"): Promise<Result> {
+/** A chair Sabine or the couple added themselves stays when it is empty; one made by dropping a guest has no name and goes with the guest. */
+const OWN_CHAIR = "Losse stoel";
+const dropEmptyChairs = (layoutId: string) =>
+  query(
+    `delete from seating_tables t where t.layout_id = $1 and t.shape = 'chair' and t.name = ''
+        and not exists (select 1 from seating_seats s where s.layout_id = t.layout_id and s.seat_key = 't:' || t.id || ':0')`,
+    [layoutId],
+  );
+
+/**
+ * A guest dropped on an empty spot of the plan: a loose chair with that guest on
+ * it (feedback Sabine, december). From the list, or from a chair they sat on.
+ */
+export async function placePerson(coupleId: string, layoutId: string, who: { guestId: string } | { seat: string }, x: number, y: number): Promise<Result> {
+  const ctx = await editor(coupleId);
+  const layout = await layoutOf(ctx, layoutId);
+  if (!layout || layout.kind !== "dinner") return { ok: false, error: "Niet gevonden." };
+  let person: { guest_id: string | null; name: string } | null = null;
+  if ("guestId" in who) {
+    const guest = isUuid(who.guestId) ? await one("select 1 from guests where id = $1 and couple_id = $2", [who.guestId, ctx.couple.id]) : null;
+    if (guest) person = { guest_id: who.guestId, name: "" };
+  } else {
+    person = await one<{ guest_id: string | null; name: string }>(
+      "select guest_id, name from seating_seats where layout_id = $1 and seat_key = $2 and object_id is null",
+      [layout.id, String(who.seat)],
+    );
+  }
+  if (!person) return { ok: false, error: "Deze gast is niet gevonden." };
+  await tx(async (db) => {
+    if ("seat" in who) await query("delete from seating_seats where layout_id = $1 and seat_key = $2", [layout.id, who.seat], db);
+    // A guest sits on one chair per plan.
+    if (person.guest_id) await query("delete from seating_seats where layout_id = $1 and guest_id = $2", [layout.id, person.guest_id], db);
+    const chair = (await one<{ id: string }>(
+      "insert into seating_tables (layout_id, shape, name, x, y, seats) values ($1, 'chair', '', $2, $3, 1) returning id",
+      [layout.id, clampPct(x), clampPct(y)],
+      db,
+    ))!;
+    await query("insert into seating_seats (layout_id, seat_key, guest_id, name) values ($1, $2, $3, $4)", [layout.id, `t:${chair.id}:0`, person.guest_id, person.name], db);
+  });
+  await dropEmptyChairs(layout.id);
+  await logEdit(ctx);
+  return result(ctx, layout.id);
+}
+
+export async function addTable(coupleId: string, layoutId: string, shape: "round" | "square" | "long" | "chair"): Promise<Result> {
   const ctx = await editor(coupleId);
   const layout = await layoutOf(ctx, layoutId);
   if (!layout || layout.kind !== "dinner") return { ok: false, error: "Niet gevonden." };
   await logEdit(ctx);
-  const count = (await one<{ n: number }>("select count(*)::int as n from seating_tables where layout_id = $1", [layout.id]))!.n;
+  if (shape === "chair") {
+    // "+ Losse stoel" (feedback Sabine, december): along the bottom, next to the ones already there.
+    const chairs = (await one<{ n: number }>("select count(*)::int as n from seating_tables where layout_id = $1 and shape = 'chair'", [layout.id]))!.n;
+    await query("insert into seating_tables (layout_id, shape, name, x, y, seats) values ($1, 'chair', $2, $3, $4, 1)", [layout.id, OWN_CHAIR, 8 + (chairs % 9) * 10.5, 94 - (Math.floor(chairs / 9) % 4) * 6]);
+    return result(ctx, layout.id);
+  }
+  const count = (await one<{ n: number }>("select count(*)::int as n from seating_tables where layout_id = $1 and shape <> 'chair'", [layout.id]))!.n;
   await query(
     "insert into seating_tables (layout_id, shape, name, x, y, seats) values ($1, $2, $3, $4, $5, $6)",
     // A grid of three across, so a new table does not land on an existing one.
-    [layout.id, ["round", "square", "long"].includes(shape) ? shape : "round", `Tafel ${count + 1}`, 18 + (count % 3) * 32, 22 + (Math.floor(count / 3) % 3) * 30, shape === "long" ? 10 : shape === "square" ? 4 : 8],
+    // A long table goes in the middle: at the side its heads would fall off the plan.
+    [layout.id, ["round", "square", "long"].includes(shape) ? shape : "round", `Tafel ${count + 1}`, ...(shape === "long" ? [50, 22 + (count % 3) * 30] : [18 + (count % 3) * 32, 22 + (Math.floor(count / 3) % 3) * 30]), shape === "long" ? 10 : shape === "square" ? 4 : 8],
   );
   return result(ctx, layout.id);
 }
@@ -105,12 +156,12 @@ export async function addTable(coupleId: string, layoutId: string, shape: "round
 export async function updateTable(
   coupleId: string,
   tableId: string,
-  change: { x?: number; y?: number; rotation?: number; seats?: number; name?: string; long_sides?: string; head_seats?: boolean; duplicate?: boolean; remove?: boolean },
+  change: { x?: number; y?: number; rotation?: number; seats?: number; name?: string; long_sides?: string; /** Heads of a long table: none, both, or only one of them (feedback Sabine, december). */ heads?: "none" | "both" | "left" | "right"; duplicate?: boolean; remove?: boolean },
 ): Promise<Result> {
   const ctx = await editor(coupleId);
   if (!isUuid(tableId)) return { ok: false, error: "Niet gevonden." };
-  const table = await one<{ layout_id: string; seats: number }>(
-    "select t.layout_id, t.seats from seating_tables t join seating_layouts l on l.id = t.layout_id where t.id = $1 and l.couple_id = $2",
+  const table = await one<TableShape & { layout_id: string }>(
+    "select t.* from seating_tables t join seating_layouts l on l.id = t.layout_id where t.id = $1 and l.couple_id = $2",
     [tableId, ctx.couple.id],
   );
   if (!table) return { ok: false, error: "Niet gevonden." };
@@ -121,8 +172,8 @@ export async function updateTable(
   }
   if (change.duplicate) {
     await query(
-      `insert into seating_tables (layout_id, shape, name, x, y, rotation, seats, long_sides, head_seats)
-       select layout_id, shape, name || ' (kopie)', least(x + 8, 95), least(y + 8, 95), rotation, seats, long_sides, head_seats from seating_tables where id = $1`,
+      `insert into seating_tables (layout_id, shape, name, x, y, rotation, seats, long_sides, head_seats, head_side)
+       select layout_id, shape, name || ' (kopie)', least(x + 8, 95), least(y + 8, 95), rotation, seats, long_sides, head_seats, head_side from seating_tables where id = $1`,
       [tableId],
     );
     return result(ctx, table.layout_id);
@@ -131,8 +182,26 @@ export async function updateTable(
   if (change.rotation !== undefined) await query("update seating_tables set rotation = $2 where id = $1", [tableId, change.rotation === 90 ? 90 : 0]);
   if (change.name !== undefined) await query("update seating_tables set name = $2 where id = $1", [tableId, String(change.name).trim().slice(0, 60)]);
   if (change.long_sides !== undefined) await query("update seating_tables set long_sides = $2 where id = $1", [tableId, change.long_sides === "one" ? "one" : "both"]);
-  if (change.head_seats !== undefined) await query("update seating_tables set head_seats = $2 where id = $1", [tableId, Boolean(change.head_seats)]);
-  if (change.seats !== undefined) {
+  if (change.heads !== undefined && table.shape === "long") {
+    const head_seats = change.heads !== "none";
+    const head_side = change.heads === "left" || change.heads === "right" ? change.heads : "both";
+    await tx(async (db) => {
+      await query("update seating_tables set head_seats = $2, head_side = $3 where id = $1", [tableId, head_seats, head_side], db);
+      const taken = await query<{ seat_key: string; guest_id: string | null; name: string; object_id: string | null }>(
+        "delete from seating_seats where layout_id = $1 and seat_key like $2 returning seat_key, guest_id, name, object_id",
+        [table.layout_id, `t:${tableId}:%`],
+        db,
+      );
+      const number = (key: string) => Number(key.split(":")[2]);
+      const next = headChange(table, { ...table, head_seats, head_side }, taken.map((s) => number(s.seat_key)));
+      for (const s of taken) {
+        const to = next.get(number(s.seat_key));
+        if (to === undefined) continue;
+        await query("insert into seating_seats (layout_id, seat_key, guest_id, name, object_id) values ($1, $2, $3, $4, $5)", [table.layout_id, `t:${tableId}:${to}`, s.guest_id, s.name, s.object_id], db);
+      }
+    });
+  }
+  if (change.seats !== undefined && table.shape !== "chair") {
     const seats = Math.max(1, Math.min(60, Math.round(Number(change.seats)) || table.seats));
     await query("update seating_tables set seats = $2 where id = $1", [tableId, seats]);
     // Chairs that no longer exist give their guest back to the list.
@@ -196,6 +265,7 @@ export async function setSeat(coupleId: string, layoutId: string, seatKey: strin
       [layout.id, seatKey, guestId, guestId ? "" : name],
     );
   }
+  await dropEmptyChairs(layout.id);
   if (!ctx.isAdmin) await logActivity(ctx.couple.id, ctx.account.id, "Opstelling bijgewerkt");
   return result(ctx, layout.id);
 }
@@ -239,6 +309,7 @@ export async function moveItem(coupleId: string, layoutId: string, from: MoveSou
       }
     }
   });
+  await dropEmptyChairs(layout.id);
   if (!ctx.isAdmin) await logActivity(ctx.couple.id, ctx.account.id, "Opstelling bijgewerkt");
   return result(ctx, layout.id);
 }

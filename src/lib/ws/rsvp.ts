@@ -121,4 +121,4 @@ export async function groupsOf(coupleId: string): Promise<GuestGroup[]> {
   return query<GuestGroup>("select * from guest_groups where couple_id = $1 order by position, name", [coupleId]);
 }
 
-export { fillTemplate, isQuestionVisible, partyNames, splitName } from "./pure";
+export { absentGuests, fillTemplate, isQuestionVisible, MAX_ABSENT, partyNames, splitName } from "./pure";

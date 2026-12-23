@@ -260,8 +260,8 @@ export const weddingTools = [
     input: z.object({ coupleId: uuid, recent: z.number().int().min(0).max(200).default(20) }),
     async run({ coupleId, recent }) {
       await couple(coupleId);
-      const rows = await query<{ first_name: string; last_name: string; attending: string; party_count: number; diet: string; relation: string; created_at: Date; form: string | null }>(
-        `select r.first_name, r.last_name, r.attending, r.party_count, r.diet, r.relation, r.created_at, f.name as form
+      const rows = await query<{ first_name: string; last_name: string; attending: string; party_count: number; absent_count: number; diet: string; relation: string; created_at: Date; form: string | null }>(
+        `select r.first_name, r.last_name, r.attending, r.party_count, r.absent_count, r.diet, r.relation, r.created_at, f.name as form
            from rsvp_responses r left join rsvp_forms f on f.id = r.form_id
           where r.couple_id = $1 order by r.created_at desc`,
         [coupleId],
@@ -271,7 +271,7 @@ export const weddingTools = [
         responses: rows.length,
         peopleComing: sum("yes"),
         peoplePartly: sum("partial"),
-        peopleNotComing: sum("no"),
+        peopleNotComing: sum("no") + rows.reduce((n, r) => n + r.absent_count, 0),
         diets: rows.filter((r) => r.diet.trim()).map((r) => ({ name: `${r.first_name} ${r.last_name}`.trim(), diet: r.diet })),
         latest: rows.slice(0, recent).map((r) => ({ name: `${r.first_name} ${r.last_name}`.trim(), attending: r.attending, people: r.party_count, relation: r.relation, form: r.form, at: r.created_at })),
       };
@@ -295,6 +295,7 @@ export const weddingTools = [
           tab: t.title,
           rows: sortSchedule(rows.filter((r) => r.tab_id === t.id)).map((r) => ({
             time: r.at_time,
+            nextDay: r.next_day,
             who: [r.who, ...(r.people ?? [])].filter(Boolean).join(", "),
             what: r.what,
             info: r.info,
